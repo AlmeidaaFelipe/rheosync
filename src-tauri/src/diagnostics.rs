@@ -1,6 +1,6 @@
 //! Relatório para suporte, sem tokens, segredos, e-mails ou a pasta do usuário.
 
-use crate::{prereqs, rclone_runner as rc, runtime::Runtime, status, vault};
+use crate::{offline, prereqs, rclone_runner as rc, runtime::Runtime, status, vault};
 use rheosync_core::history;
 use std::fmt::Write as _;
 
@@ -27,6 +27,7 @@ fn secrets(rt: &Runtime) -> Vec<String> {
     let mut out = Vec::new();
     for a in &state.accounts {
         out.push(a.email.clone());
+        out.push(offline::safe_name(&a.email));
         if let Ok(token) = keyring::Entry::new("rheosync", &a.id).and_then(|e| e.get_password()) {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&token) {
                 for key in ["access_token", "refresh_token", "id_token"] {

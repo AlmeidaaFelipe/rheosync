@@ -108,6 +108,6 @@ mod tests {
     #[test]
     fn reading_the_system_does_not_fail() {
         let p = read();
-        assert!(p.percent.map_or(true, |v| v <= 100));
+        assert!(p.percent.is_none_or(|v| v <= 100));
     }
 }

@@ -22,11 +22,19 @@ and powered by [rclone](https://rclone.org/).
   - global and per-folder pause;
   - read-only mode;
   - local trash with configurable retention (30 days by default);
-  - bandwidth limit;
+  - bandwidth limit, optionally different by time of day;
+  - conflict policy per folder and a screen to resolve conflicting files;
+  - selective sync of subfolders and a preview of the first sync;
+  - optional per-folder encryption;
   - duplicate warnings by hash;
   - optional sync when the app opens.
 - **3-layer filters** — per folder, global and per extension, converted to
-  rclone `--filter` rules. Exclusion suggestions are offered when adding a folder.
+  rclone filter files. Exclusion suggestions are offered when adding a folder.
+- **Offline and sharing** — keep a Drive file or folder available offline, open
+  it in Google Drive or create a public link, optionally from the Explorer
+  right-click menu (on Windows 11, under "Show more options").
+- **Visibility** — live progress, sync history and diagnostics export.
+- **Network** — proxy setting; optional pause on metered connection or low battery.
 - **System integration** — tray (status, pause, settings, quit), native
   notifications, autostart, light/dark/system theme, English/Portuguese
   interface (follows the system language by default) and auto-update.
@@ -47,6 +55,13 @@ and powered by [rclone](https://rclone.org/).
 There is no public installer: build from source (see [Development](#development))
 and set up your own OAuth client. The installer produced by `pnpm tauri build`
 (NSIS, per machine) bundles rclone and WinFsp.
+
+## Encrypted folders
+
+Encryption is chosen when a folder is added and cannot be changed later. The
+password is stored only in the system credential store: **if you lose it, the
+files on Drive cannot be read.** The Virtual Drive and the Google Drive website
+show scrambled names.
 
 ## Development
 

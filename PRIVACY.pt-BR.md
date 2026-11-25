@@ -19,6 +19,10 @@ seu e-mail para identificar a conta no app.
 - Os tokens de acesso ficam no cofre do sistema (Windows Credential Manager
   ou Keychain), nunca em arquivo de texto.
 - As configurações do app ficam em um arquivo local (`state.json`).
+- As senhas das pastas cifradas ficam no mesmo cofre de credenciais.
+- O histórico de sincronização e os arquivos substituídos (lixeira local) ficam no seu computador.
+- Um link público só é criado quando você confirma; qualquer pessoa com ele abre o item.
+- O arquivo de diagnóstico só é gravado quando você o exporta, e nunca é enviado.
 - O app não usa telemetria, análises nem publicidade.
 - A única outra conexão de rede é a verificação de atualizações, feita no
   GitHub, quando o auto-update está configurado.

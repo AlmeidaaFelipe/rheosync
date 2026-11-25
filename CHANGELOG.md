@@ -8,6 +8,14 @@ versioning: [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Activity page: live progress (file, speed, time left), sync history, conflict resolution, offline items and diagnostics export.
+- Per-folder conflict policy (default: keep both) and selective sync of subfolders.
+- Preview of the first sync of a folder (uploads, downloads, deletions) without changing anything.
+- Share actions: open in Google Drive, or create a public link after confirmation.
+- Offline items: keep a synced copy of a Drive file or folder.
+- Optional Explorer right-click menu (open in Drive, public link, available offline).
+- Optional per-folder encryption (rclone `crypt`); the password stays in the system credential store and cannot be recovered.
+- Proxy setting (system, direct, manual), bandwidth limit by time of day, pause on metered connection or low battery.
 - App state persistence (`state.json`, atomic writes).
 - OAuth via `rclone authorize`; tokens kept in the system credential store (`keyring`).
 - Virtual Drive per account (`rclone mount`, VFS cache `full`), unmounted on exit.
@@ -23,15 +31,24 @@ versioning: [SemVer](https://semver.org/).
 - `LICENSE` (MIT) and `PRIVACY.md` (privacy policy), both in English and pt-BR.
 
 ### Security
+- Diagnostics export removes tokens, secrets, e-mails and the user folder.
+- Arguments received from the Explorer menu are validated and never act without a click.
 - Restrictive CSP in the webview; `vite` 7.3.7 and `source-map-js` override (clean `pnpm audit`).
 - `fetch-rclone.ps1` pins the version and checks SHA256; `rclone` from env/repo path only in debug.
 - CLI IPC: one thread per connection and requests limited to 4 KiB.
 - `save_state` validates folders (absolute path, no leading `-`, existing account).
 
 ### Fixed
+- Upload and download bandwidth limits were swapped.
+- A transient sync error could trigger `--resync`, which can bring deleted files back.
+- The first sync of a folder that did not exist on Drive failed.
+- Old files moved to the sync trash could be purged right away instead of after the retention period.
+- Changing exclusions is now detected by the sync engine (filters file), so excluded items are not treated as deletions.
+- Sync errors raised while saving settings are now shown in the app.
 - Changing the bandwidth limit now applies to already mounted drives (they are remounted).
 
 ### Changed
+- A rebuilt sync baseline now keeps the newest version of a file (before, the local one always won). Existing folders rebuild it once after this update.
 - Virtual Drive cache now keeps files for 24 hours (up to 10 GB) instead of the rclone default of 1 hour.
 - CLI (`rs`/`rheosync`) messages and help are now in English.
 - Google Drive only in the UI (the backend still supports the other providers).

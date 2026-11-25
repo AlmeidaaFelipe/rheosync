@@ -4,9 +4,9 @@ use rheosync_core::state::{Account, Folder};
 use std::{path::Path, time::{SystemTime, UNIX_EPOCH}};
 
 /// Nome de arquivo seguro no Windows para a pasta da conta.
-fn safe_name(s: &str) -> String {
+pub fn safe_name(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || "@._- ".contains(c) { c } else { '_' })
+        .map(|c| if c.is_ascii_alphanumeric() || "@._-+ ".contains(c) { c } else { '_' })
         .collect::<String>()
         .trim_matches([' ', '.'])
         .to_string()

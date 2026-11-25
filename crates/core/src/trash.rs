@@ -16,7 +16,13 @@ pub fn stash(file: &Path, trash_dir: &Path, now: SystemTime) -> io::Result<PathB
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let dest = trash_dir.join(format!("{name}.{secs}"));
+    let mut dest = trash_dir.join(format!("{name}.{secs}"));
+    // Mesmo nome no mesmo segundo: `rename` sobrescreveria o anterior.
+    let mut n = 2;
+    while dest.exists() {
+        dest = trash_dir.join(format!("{name}.{secs}-{n}"));
+        n += 1;
+    }
     fs::rename(file, &dest).or_else(|_| fs::copy(file, &dest).and_then(|_| fs::remove_file(file)))?;
     Ok(dest)
 }
@@ -55,6 +61,19 @@ pub fn purge(trash_dir: &Path, max_age_days: u32, now: SystemTime) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_name_in_the_same_second_keeps_both() {
+        let d = tempfile::tempdir().unwrap();
+        let (t, now) = (d.path().join("trash"), SystemTime::now());
+        let f = d.path().join("f.txt");
+        fs::write(&f, "one").unwrap();
+        let first = stash(&f, &t, now).unwrap();
+        fs::write(&f, "two").unwrap();
+        let second = stash(&f, &t, now).unwrap();
+        assert_eq!(fs::read_to_string(first).unwrap(), "one");
+        assert_eq!(fs::read_to_string(second).unwrap(), "two");
+    }
 
     #[test]
     fn dated_dir_counts_from_when_it_was_trashed() {

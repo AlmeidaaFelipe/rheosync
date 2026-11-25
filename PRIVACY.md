@@ -19,6 +19,10 @@ address to identify the account in the app.
 - Access tokens are kept in the operating system credential store (Windows
   Credential Manager or Keychain), never in a plain-text file.
 - App settings are kept in a local file (`state.json`).
+- Encryption passwords of encrypted folders are kept in the same credential store.
+- Sync history and the files replaced by a sync (local trash) stay on your computer.
+- A public link is created only when you confirm it; anyone with it can open the item.
+- A diagnostics file is written only when you export it, and is never sent anywhere.
 - The app has no telemetry, analytics or advertising.
 - The only other network request is the update check against GitHub, when
   auto-update is configured.

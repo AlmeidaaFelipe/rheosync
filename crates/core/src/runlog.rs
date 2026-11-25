@@ -89,7 +89,7 @@ pub fn parse_line(line: &str) -> Option<Event> {
         let file = msg.split_once("New or changed in both paths")?.1;
         return Some(Event::Conflict(file.trim_start().trim_start_matches('-').trim().to_string()));
     }
-    (l.level == "error").then(|| Event::Error(msg))
+    (l.level == "error").then_some(Event::Error(msg))
 }
 
 #[cfg(test)]

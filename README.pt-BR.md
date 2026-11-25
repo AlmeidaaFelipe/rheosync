@@ -32,6 +32,15 @@ Tauri v2 (Rust) e movido pelo [rclone](https://rclone.org/).
   em inglês/português (segue o idioma do sistema por padrão) e auto-update.
 - **CLI** — `rheosync` e `rs` falam com o app em execução (veja [CLI](#cli)).
 
+- **Offline e compartilhamento** — manter um arquivo ou pasta do Drive disponível
+  offline, abrir no Google Drive ou criar um link público, opcionalmente pelo menu
+  de clique direito do Explorer (no Windows 11, em "Mostrar mais opções").
+- **Controle de sincronização** — política de conflito por pasta e tela de
+  conflitos, sincronização seletiva, pré-visualização da primeira sincronização,
+  criptografia opcional e limite de banda por horário.
+- **Visibilidade** — progresso em tempo real, histórico e exportação de diagnóstico.
+- **Rede** — configuração de proxy; pausa opcional em conexão limitada ou bateria baixa.
+
 ## Requisitos
 
 - **Para executar:** Windows 10/11 x64. O Drive Virtual precisa do
@@ -48,6 +57,13 @@ Não há instalador público: compile a partir do código (veja
 [Desenvolvimento](#desenvolvimento)) e configure o seu próprio client OAuth.
 O instalador gerado por `pnpm tauri build` (NSIS, por máquina) traz o rclone
 e o WinFsp.
+
+## Pastas cifradas
+
+A criptografia é escolhida ao adicionar a pasta e não pode ser mudada depois. A
+senha fica apenas no cofre do sistema: **se você perdê-la, os arquivos no Drive
+não poderão ser lidos.** O Drive Virtual e o site do Google Drive mostram nomes
+embaralhados.
 
 ## Desenvolvimento
 

@@ -48,8 +48,10 @@ fn handle_shell_args(app: &AppHandle, rt: &Runtime, args: &[String]) {
     let mounts = rt.mounts.lock().unwrap().iter().map(|(id, (_, p))| (id.clone(), p.clone())).collect();
     let target = {
         let s = rt.state.lock().unwrap();
-        let is_dir = std::path::Path::new(&path).is_dir();
-        shell_menu::resolve(action, &path, is_dir, &s.accounts, &s.folders, &mounts)
+        // Só consulta o disco depois de o caminho ser aceito (um UNC alheio
+        // faria o Windows autenticar na rede).
+        shell_menu::resolve(action, &path, false, &s.accounts, &s.folders, &mounts)
+            .map(|t| shell_menu::Target { is_dir: std::path::Path::new(&path).is_dir(), ..t })
     };
     match target {
         Some(target) => {

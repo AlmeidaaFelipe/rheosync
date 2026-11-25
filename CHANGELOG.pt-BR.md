@@ -8,6 +8,14 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 ## [Não lançado]
 
 ### Adicionado
+- Página Atividade: progresso em tempo real (arquivo, velocidade, tempo restante), histórico, resolução de conflitos, itens offline e exportação de diagnóstico.
+- Política de conflito por pasta (padrão: manter os dois) e sincronização seletiva de subpastas.
+- Pré-visualização da primeira sincronização de uma pasta (envios, downloads, exclusões) sem alterar nada.
+- Ações de compartilhamento: abrir no Google Drive, ou criar link público após confirmação.
+- Itens offline: manter uma cópia sincronizada de um arquivo ou pasta do Drive.
+- Menu opcional de clique direito no Explorer (abrir no Drive, link público, disponível offline).
+- Criptografia opcional por pasta (rclone `crypt`); a senha fica no cofre do sistema e não pode ser recuperada.
+- Configuração de proxy (sistema, direto, manual), limite de banda por horário e pausa em conexão limitada ou bateria baixa.
 - Persistência do estado do app (`state.json`, escrita atômica).
 - OAuth via `rclone authorize`; tokens no cofre do sistema (`keyring`).
 - Drive Virtual por conta (`rclone mount`, VFS cache `full`), desmontado ao sair.
@@ -23,15 +31,24 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 - `LICENSE` (MIT) e `PRIVACY.md` (política de privacidade), em inglês e pt-BR.
 
 ### Segurança
+- A exportação de diagnóstico remove tokens, segredos, e-mails e a pasta do usuário.
+- Argumentos vindos do menu do Explorer são validados e nunca agem sem um clique.
 - CSP restritiva no webview; `vite` 7.3.7 e override de `source-map-js` (`pnpm audit` limpo).
 - `fetch-rclone.ps1` fixa versão e confere SHA256; `rclone` por env/caminho de repo só em debug.
 - IPC da CLI: uma thread por conexão e requisição limitada a 4 KiB.
 - `save_state` valida pastas (caminho absoluto, sem `-` inicial, conta existente).
 
 ### Corrigido
+- Os limites de upload e download estavam trocados.
+- Um erro temporário podia disparar `--resync`, que pode trazer arquivos apagados de volta.
+- A primeira sincronização de uma pasta que não existia no Drive falhava.
+- Arquivos antigos movidos para a lixeira podiam ser apagados na hora, em vez de após o prazo de retenção.
+- Mudanças nas exclusões agora são percebidas pelo motor de sincronização (arquivo de filtros), sem tratar itens excluídos como apagados.
+- Erros ao salvar as configurações agora aparecem no app.
 - Mudar o limite de banda agora vale para as unidades já montadas (elas são remontadas).
 
 ### Alterado
+- Ao refazer a base de sincronização, vence a versão mais nova do arquivo (antes vencia sempre a local). Pastas existentes a refazem uma vez após esta atualização.
 - O cache do Drive Virtual agora mantém arquivos por 24 horas (até 10 GB) em vez de 1 hora, o padrão do rclone.
 - Mensagens e ajuda da CLI (`rs`/`rheosync`) agora em inglês.
 - App só Google Drive na interface (backend ainda suporta os demais).
