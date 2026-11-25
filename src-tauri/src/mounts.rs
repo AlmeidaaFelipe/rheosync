@@ -1,7 +1,7 @@
 //! Drive Virtual (SDD 3.1): um `rclone mount` por conta enquanto o app roda.
 
-use crate::{i18n::trf, prereqs, rclone_runner as rc, runtime::Runtime};
-use rheosync_core::rclone::{mount_args, remote_name};
+use crate::{i18n::trf, prereqs, rclone_runner as rc, runtime::Runtime, shell_menu};
+use rheosync_core::rclone::{bwlimit, mount_args, remote_name};
 use std::path::Path;
 
 /// Letra escolhida pelo usuário, se estiver livre; senão a última livre (Z → D).
@@ -23,12 +23,29 @@ fn free_mountpoint(email: &str, _preferred: Option<char>) -> Option<String> {
 
 /// Monta contas ainda não montadas. Devolve erro legível se faltar WinFsp/macFUSE.
 pub fn mount_all(rt: &Runtime) -> Result<(), String> {
+    let result = mount_missing(rt);
+    refresh_menu(rt);
+    result
+}
+
+/// Atualiza o menu de clique direito com os drives e pastas atuais.
+pub fn refresh_menu(rt: &Runtime) {
+    let points: Vec<String> = rt.mounts.lock().unwrap().values().map(|(_, p)| p.clone()).collect();
+    let s = rt.state.lock().unwrap().clone();
+    let mirrors: Vec<&Path> = s.folders.iter().filter(|f| !f.encrypted).map(|f| f.path.as_path()).collect();
+    if let Err(e) = shell_menu::apply(s.settings.context_menu, &points, &mirrors) {
+        eprintln!("context menu: {e}");
+    }
+}
+
+fn mount_missing(rt: &Runtime) -> Result<(), String> {
     if !prereqs::check().fs_driver {
         return Err(trf("{name} is not installed: Virtual Drive unavailable", "{name} não instalado: Drive Virtual indisponível", &[("name", prereqs::fs_driver_name())]));
     }
     let (accounts, bw, cache) = {
         let s = rt.state.lock().unwrap();
-        (s.accounts.clone(), s.settings.bandwidth.clone(), s.settings.cache.clone())
+        let limit = bwlimit(s.settings.bandwidth.as_ref(), s.settings.bandwidth_schedule.as_ref());
+        (s.accounts.clone(), limit, s.settings.cache.clone())
     };
     let mut mounts = rt.mounts.lock().unwrap();
     mounts.retain(|_, (child, _)| child.try_wait().is_ok_and(|s| s.is_none()));
@@ -37,7 +54,7 @@ pub fn mount_all(rt: &Runtime) -> Result<(), String> {
             continue;
         }
         let Some(point) = free_mountpoint(&account.email, account.mount_letter) else { continue };
-        let args = mount_args(&remote_name(&account.id), &point, &account.email, bw.as_ref(), &cache);
+        let args = mount_args(&remote_name(&account.id), &point, &account.email, bw.as_deref(), &cache);
         let child = rc::command(&args, &rc::account_env(&account)?)?
             .spawn()
             .map_err(|e| format!("falha ao montar {}: {e}", account.email))?;

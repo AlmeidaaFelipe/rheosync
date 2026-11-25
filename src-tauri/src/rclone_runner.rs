@@ -3,9 +3,13 @@
 //! Tokens OAuth ficam só no cofre do SO (`keyring`); o remote é montado
 //! em variáveis de ambiente por processo — nada é escrito em rclone.conf.
 
-use rheosync_core::{rclone::remote_name, state::Account};
+use rheosync_core::{
+    rclone::remote_name,
+    runlog::{parse_line, Event},
+    state::{Account, Folder},
+};
 use std::{
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -53,7 +57,9 @@ pub fn command(args: &[String], env: &[(String, String)]) -> Result<Command, Str
     let path = rclone_path()
         .ok_or(crate::i18n::tr("rclone not found. Run scripts/fetch-rclone.ps1 or set RHEOSYNC_RCLONE.", "rclone não encontrado. Rode scripts/fetch-rclone.ps1 ou defina RHEOSYNC_RCLONE."))?;
     let mut cmd = Command::new(path);
-    cmd.args(args).envs(env.iter().cloned()).stdin(Stdio::null());
+    cmd.args(args).stdin(Stdio::null());
+    crate::proxy::apply(&mut cmd);
+    cmd.envs(env.iter().cloned());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -74,6 +80,47 @@ pub fn run(args: &[String], env: &[(String, String)]) -> Result<String, String> 
     } else {
         Err(format!("{stderr}{stdout}").trim().to_string())
     }
+}
+
+/// Como `run`, mas com log JSON lido linha a linha enquanto o rclone trabalha.
+pub fn stream(args: &[String], env: &[(String, String)], mut on_event: impl FnMut(&Event)) -> Result<(), String> {
+    let mut full = args.to_vec();
+    full.extend(["--use-json-log", "-v", "--stats", "1s"].map(String::from));
+    let mut child = command(&full, env)?
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("falha ao executar rclone: {e}"))?;
+    let mut reader = BufReader::new(child.stderr.take().ok_or("stderr")?);
+    let mut errors: Vec<String> = Vec::new();
+    let mut plain: Vec<String> = Vec::new();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&buf);
+        match parse_line(&line) {
+            Some(event) => {
+                if let Event::Error(e) = &event {
+                    errors.push(e.clone());
+                }
+                on_event(&event);
+            }
+            None if !line.trim_start().starts_with('{') && !line.trim().is_empty() => {
+                plain.push(line.trim().to_string());
+            }
+            None => {}
+        }
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        return Ok(());
+    }
+    let all = if errors.is_empty() { plain } else { errors };
+    Err(if all.is_empty() { format!("rclone: {status}") } else { all.join("\n") })
 }
 
 /// Marcador do erro devolvido por `run_with_timeout` quando o prazo estoura.
@@ -178,4 +225,16 @@ pub fn account_env(account: &Account) -> Result<Vec<(String, String)>, String> {
         env.push((format!("{prefix}CLIENT_SECRET"), secret));
     }
     Ok(env)
+}
+
+/// Ambiente e destino remoto de uma pasta espelhada (cifrado ou não).
+pub fn folder_env(account: &Account, folder: &Folder) -> Result<(Vec<(String, String)>, String), String> {
+    let mut env = account_env(account)?;
+    let base = format!("{}:{}", remote_name(&account.id), folder.remote_subpath());
+    if !folder.encrypted {
+        return Ok((env, base));
+    }
+    let (more, remote) = crate::vault::crypt_env(&folder.id, &base, &crate::vault::password(&folder.id)?)?;
+    env.extend(more);
+    Ok((env, remote))
 }

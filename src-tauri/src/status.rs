@@ -1,13 +1,27 @@
 //! Estado agregado de sincronização (comando `sync_status` e IPC).
 
-use crate::runtime::Runtime;
+use crate::{power::Reason, runtime::Runtime};
 use chrono::Local;
 use rheosync_core::{ipc::FolderStatus, schedule::next_run};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 
+#[derive(Clone, Serialize)]
+pub struct Progress {
+    pub folder: String,
+    pub file: String,
+    pub bytes: u64,
+    pub total_bytes: u64,
+    /// Bytes por segundo.
+    pub speed: f64,
+    /// Segundos restantes, quando o rclone sabe estimar.
+    pub eta: Option<f64>,
+}
+
 #[derive(Serialize)]
 pub struct SyncStatus {
+    pub progress: Option<Progress>,
+    pub auto_pause: Option<Reason>,
     pub paused: bool,
     pub last_sync: Option<String>,
     pub next_sync: Option<String>,
@@ -34,6 +48,8 @@ pub fn snapshot(rt: &Runtime) -> SyncStatus {
             .map(|d| d.format(crate::i18n::tr("%m/%d %H:%M", "%d/%m %H:%M")).to_string())
     });
     SyncStatus {
+        progress: rt.progress.lock().unwrap().clone(),
+        auto_pause: *rt.auto_pause.lock().unwrap(),
         paused: rt.paused.load(Ordering::Relaxed),
         last_sync: rt.last_sync.lock().unwrap().clone(),
         next_sync,

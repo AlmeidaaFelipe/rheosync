@@ -1,15 +1,24 @@
 mod commands;
+mod diagnostics;
+mod drive;
 mod i18n;
 mod ipc_server;
 mod mounts;
 mod notifier;
+mod offline;
 mod oauth;
+mod power;
 mod prereqs;
+mod proxy;
 mod rclone_runner;
 mod runtime;
+mod shell_menu;
 mod status;
 mod sync;
 mod tray;
+mod vault;
+#[cfg(windows)]
+mod winreg;
 
 use rheosync_core::state::AppState;
 use runtime::Runtime;
@@ -17,7 +26,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{atomic::AtomicBool, mpsc, Arc, Mutex},
 };
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_updater::UpdaterExt;
 
 // Bug conhecido (ver docs/SDD.md 4.2): janela fantasma no startup se a
@@ -33,6 +42,29 @@ fn app_ready(app: tauri::AppHandle) {
     tray::show_main(&app);
 }
 
+/// Pedido vindo do menu de clique direito: valida o caminho e leva pra janela.
+fn handle_shell_args(app: &AppHandle, rt: &Runtime, args: &[String]) {
+    let Some((action, path)) = shell_menu::parse_args(args) else { return };
+    let mounts = rt.mounts.lock().unwrap().iter().map(|(id, (_, p))| (id.clone(), p.clone())).collect();
+    let target = {
+        let s = rt.state.lock().unwrap();
+        let is_dir = std::path::Path::new(&path).is_dir();
+        shell_menu::resolve(action, &path, is_dir, &s.accounts, &s.folders, &mounts)
+    };
+    match target {
+        Some(target) => {
+            *rt.pending_action.lock().unwrap() = Some(target);
+            tray::show_main(app);
+            let _ = app.emit("shell-action", ());
+        }
+        None => notifier::send(
+            app,
+            "Rheosync",
+            i18n::tr("This item is not in a Rheosync drive or folder.", "Este item não está num drive ou pasta do Rheosync."),
+        ),
+    }
+}
+
 /// Sugestões pré-populadas do filtro global (SDD 6.1).
 #[tauri::command]
 fn default_filter_suggestions() -> Vec<String> {
@@ -42,7 +74,12 @@ fn default_filter_suggestions() -> Vec<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            match app.try_state::<Arc<Runtime>>() {
+                Some(rt) if shell_menu::parse_args(&args).is_some() => handle_shell_args(app, &rt, &args),
+                _ => tray::show_main(app),
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -63,6 +100,7 @@ pub fn run() {
             let state_path = data_dir.join("state.json");
             let state = AppState::load(&state_path);
             let sync_on_open = state.settings.sync_on_open;
+            proxy::set(&state.settings.proxy);
             let (tx, rx) = mpsc::channel();
             let rt = Arc::new(Runtime {
                 state: Mutex::new(state),
@@ -77,6 +115,9 @@ pub fn run() {
                 jobs: tx,
                 tray_status: Mutex::new(None),
                 tray_labels: Mutex::new(None),
+                progress: Mutex::new(None),
+                auto_pause: Mutex::new(None),
+                pending_action: Mutex::new(None),
             });
             app.manage(rt.clone());
 
@@ -84,6 +125,7 @@ pub fn run() {
             sync::spawn_worker(app.handle().clone(), rt.clone(), rx);
             sync::spawn_scheduler(rt.clone());
             ipc_server::spawn(rt.clone());
+            power::spawn_monitor(app.handle().clone(), rt.clone());
             sync::restart_watchers(&rt);
             if sync_on_open {
                 sync::enqueue_all(&rt);
@@ -108,6 +150,9 @@ pub fn run() {
                 if let Err(e) = mounts::mount_all(&rt) {
                     notifier::send(&handle, i18n::tr("Virtual Drive", "Drive Virtual"), &e);
                 }
+                // Aberto pelo menu de clique direito: só agora há drives para resolver o caminho.
+                let args: Vec<String> = std::env::args().collect();
+                handle_shell_args(&handle, &rt, &args);
             });
             Ok(())
         })
@@ -126,6 +171,16 @@ pub fn run() {
             commands::sync_status,
             commands::check_prerequisites,
             commands::share_link,
+            commands::open_in_drive,
+            commands::remote_dirs,
+            commands::make_offline,
+            commands::set_folder_password,
+            commands::preview_sync,
+            commands::sync_history,
+            commands::list_conflicts,
+            commands::resolve_conflict,
+            commands::export_diagnostics,
+            commands::take_shell_action,
             commands::set_autostart,
             commands::set_locale,
             commands::check_update,

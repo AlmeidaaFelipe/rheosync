@@ -1,8 +1,8 @@
 //! Construtores de argumentos do rclone (puros, sem executar nada).
 
 use crate::{
-    state::{Bandwidth, MountCache},
-    FilterSet, Provider,
+    state::{Bandwidth, BandwidthWindow, ConflictPolicy, MountCache},
+    Provider,
 };
 use std::path::Path;
 
@@ -11,14 +11,32 @@ pub fn remote_name(account_id: &str) -> String {
     format!("rheosync_{}", account_id.replace(|c: char| !c.is_ascii_alphanumeric(), "_"))
 }
 
-fn bw_args(bw: Option<&Bandwidth>) -> Vec<String> {
-    bw.map(|b| {
-        vec![
-            "--bwlimit".into(),
-            format!("{}k:{}k", b.download_kbps, b.upload_kbps),
-        ]
-    })
-    .unwrap_or_default()
+fn rate(kbps: u32) -> String {
+    if kbps == 0 {
+        "off".into()
+    } else {
+        format!("{kbps}k")
+    }
+}
+
+fn pair(download_kbps: u32, upload_kbps: u32) -> String {
+    format!("{}:{}", rate(upload_kbps), rate(download_kbps))
+}
+
+/// Valor de `--bwlimit` (`subida:descida`, na ordem do rclone). Com janela de
+/// horário vira uma tabela: dentro dela o limite da janela, fora o limite base.
+pub fn bwlimit(base: Option<&Bandwidth>, window: Option<&BandwidthWindow>) -> Option<String> {
+    let outside = base.map(|b| pair(b.download_kbps, b.upload_kbps));
+    match window {
+        None => outside,
+        Some(w) => Some(format!(
+            "{},{} {},{}",
+            w.from,
+            pair(w.download_kbps, w.upload_kbps),
+            w.to,
+            outside.unwrap_or_else(|| "off".into()),
+        )),
+    }
 }
 
 /// `rclone mount` com VFS cache `full` (SDD 3.1).
@@ -26,7 +44,7 @@ pub fn mount_args(
     remote: &str,
     mountpoint: &str,
     volname: &str,
-    bw: Option<&Bandwidth>,
+    bwlimit: Option<&str>,
     cache: &MountCache,
 ) -> Vec<String> {
     let mut a = vec![
@@ -43,41 +61,65 @@ pub fn mount_args(
     if let Some(gb) = cache.max_size_gb {
         a.extend(["--vfs-cache-max-size".into(), format!("{gb}G")]);
     }
-    a.extend(bw_args(bw));
+    if let Some(bw) = bwlimit {
+        a.extend(["--bwlimit".into(), bw.into()]);
+    }
     a
 }
 
-/// Sincronização de uma pasta espelhada. Somente leitura = só baixa
-/// (`sync` remoto→local), nunca escreve no remoto.
-pub fn sync_args(
-    local: &Path,
-    remote_path: &str,
-    filters: &FilterSet,
-    read_only: bool,
-    bw: Option<&Bandwidth>,
-    trash_dir: Option<&Path>,
-    max_delete_percent: u8,
-) -> Vec<String> {
-    let local = local.to_string_lossy().into_owned();
-    let mut a: Vec<String> = if read_only {
-        vec!["sync".into(), remote_path.into(), local]
+/// Opções de uma rodada de sincronização de pasta espelhada.
+#[derive(Debug, Clone)]
+pub struct SyncArgs<'a> {
+    pub local: &'a Path,
+    /// `remote:caminho`.
+    pub remote: &'a str,
+    pub filters_file: &'a Path,
+    /// Só baixa (`sync` remoto→local); nunca escreve no remoto.
+    pub read_only: bool,
+    pub bwlimit: Option<&'a str>,
+    pub backup_dir: Option<&'a Path>,
+    pub max_delete_percent: u8,
+    pub conflict: ConflictPolicy,
+}
+
+pub fn sync_args(o: &SyncArgs) -> Vec<String> {
+    let local = o.local.to_string_lossy().into_owned();
+    let filters = o.filters_file.to_string_lossy().into_owned();
+    let mut a: Vec<String> = if o.read_only {
+        vec!["sync".into(), o.remote.into(), local, "--filter-from".into(), filters]
     } else {
         vec![
             "bisync".into(),
             local,
-            remote_path.into(),
+            o.remote.into(),
             "--resilient".into(),
             "--max-delete".into(),
-            max_delete_percent.to_string(),
+            o.max_delete_percent.to_string(),
+            "--filters-file".into(),
+            filters,
         ]
     };
-    a.extend(filters.to_rclone_args());
-    a.extend(bw_args(bw));
-    if let Some(t) = trash_dir {
+    if !o.read_only {
+        // path1 = local, path2 = remoto. Sem vencedor, o rclone guarda os dois.
+        if let Some(winner) = o.conflict.rclone_value() {
+            a.extend(["--conflict-resolve".into(), winner.into()]);
+        }
+    }
+    if let Some(bw) = o.bwlimit {
+        a.extend(["--bwlimit".into(), bw.into()]);
+    }
+    if let Some(t) = o.backup_dir {
         // bisync só aceita backup por lado; o lado 1 é a pasta local.
-        let flag = if read_only { "--backup-dir" } else { "--backup-dir1" };
+        let flag = if o.read_only { "--backup-dir" } else { "--backup-dir1" };
         a.extend([flag.into(), t.to_string_lossy().into_owned()]);
     }
+    a
+}
+
+/// Primeira rodada ou recuperação do bisync: em divergência vence o mais novo.
+pub fn resync_args(args: &[String]) -> Vec<String> {
+    let mut a = args.to_vec();
+    a.extend(["--resync".into(), "--resync-mode".into(), "newer".into()]);
     a
 }
 
@@ -91,44 +133,73 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    #[test]
-    fn mount_uses_full_vfs_cache() {
-        let a = mount_args("r", "X:", "me@x.com", None, &MountCache::default());
-        let i = a.iter().position(|x| x == "--vfs-cache-mode").unwrap();
-        assert_eq!(a[i + 1], "full");
+    fn opts<'a>(local: &'a Path, filters: &'a Path) -> SyncArgs<'a> {
+        SyncArgs {
+            local,
+            remote: "r:p",
+            filters_file: filters,
+            read_only: false,
+            bwlimit: None,
+            backup_dir: None,
+            max_delete_percent: 30,
+            conflict: ConflictPolicy::KeepBoth,
+        }
+    }
+
+    fn val(a: &[String], flag: &str) -> String {
+        a[a.iter().position(|x| x == flag).unwrap() + 1].clone()
     }
 
     #[test]
-    fn bandwidth_is_download_colon_upload() {
-        let bw = Bandwidth { upload_kbps: 100, download_kbps: 200 };
-        assert!(mount_args("r", "X:", "v", Some(&bw), &MountCache::default()).contains(&"200k:100k".to_string()));
+    fn mount_uses_full_vfs_cache() {
+        let a = mount_args("r", "X:", "me@x.com", None, &MountCache::default());
+        assert_eq!(val(&a, "--vfs-cache-mode"), "full");
+    }
+
+    #[test]
+    fn bwlimit_is_upload_colon_download() {
+        let base = Bandwidth { upload_kbps: 100, download_kbps: 200 };
+        assert_eq!(bwlimit(Some(&base), None).unwrap(), "100k:200k");
+        assert_eq!(bwlimit(None, None), None);
+        let w = BandwidthWindow { from: "08:00".into(), to: "18:00".into(), upload_kbps: 50, download_kbps: 0 };
+        assert_eq!(bwlimit(None, Some(&w)).unwrap(), "08:00,50k:off 18:00,off");
+        assert_eq!(bwlimit(Some(&base), Some(&w)).unwrap(), "08:00,50k:off 18:00,100k:200k");
     }
 
     #[test]
     fn read_only_never_pushes_to_remote() {
-        let a = sync_args(&PathBuf::from("C:/l"), "r:p", &FilterSet::default(), true, None, None, 50);
+        let (l, f) = (PathBuf::from("C:/l"), PathBuf::from("F"));
+        let a = sync_args(&SyncArgs { read_only: true, conflict: ConflictPolicy::Newer, ..opts(&l, &f) });
         assert_eq!(&a[..3], ["sync", "r:p", "C:/l"]);
-        assert!(!a.contains(&"bisync".to_string()));
+        assert_eq!(val(&a, "--filter-from"), "F");
+        assert!(!a.contains(&"--conflict-resolve".to_string()));
     }
 
     #[test]
-    fn bisync_includes_filters_and_backup() {
-        let f = FilterSet::new(vec![".git".into()], vec![]);
-        let a = sync_args(&PathBuf::from("C:/l"), "r:p", &f, false, None, Some(Path::new("T")), 30);
+    fn bisync_includes_filters_backup_and_conflict_policy() {
+        let (l, f, t) = (PathBuf::from("C:/l"), PathBuf::from("F"), PathBuf::from("T"));
+        let a = sync_args(&SyncArgs { backup_dir: Some(&t), ..opts(&l, &f) });
         assert_eq!(a[0], "bisync");
-        assert!(a.contains(&"- .git/**".to_string()));
-        assert!(a.contains(&"--backup-dir1".to_string()));
-        let i = a.iter().position(|x| x == "--max-delete").unwrap();
-        assert_eq!(a[i + 1], "30");
+        assert_eq!(val(&a, "--filters-file"), "F");
+        assert_eq!(val(&a, "--backup-dir1"), "T");
+        assert_eq!(val(&a, "--max-delete"), "30");
+        assert!(!a.contains(&"--conflict-resolve".to_string()));
+        let a = sync_args(&SyncArgs { conflict: ConflictPolicy::Local, ..opts(&l, &f) });
+        assert_eq!(val(&a, "--conflict-resolve"), "path1");
+    }
+
+    #[test]
+    fn resync_prefers_newer() {
+        assert_eq!(resync_args(&["bisync".into()]), ["bisync", "--resync", "--resync-mode", "newer"]);
     }
 
     #[test]
     fn mount_applies_cache_settings() {
         let cache = MountCache { max_age_hours: 48, max_size_gb: Some(5) };
-        let a = mount_args("r", "X:", "v", None, &cache);
-        let val = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
-        assert_eq!(val("--vfs-cache-max-age"), "48h");
-        assert_eq!(val("--vfs-cache-max-size"), "5G");
+        let a = mount_args("r", "X:", "v", Some("1k:2k"), &cache);
+        assert_eq!(val(&a, "--vfs-cache-max-age"), "48h");
+        assert_eq!(val(&a, "--vfs-cache-max-size"), "5G");
+        assert_eq!(val(&a, "--bwlimit"), "1k:2k");
         let none = mount_args("r", "X:", "v", None, &MountCache { max_size_gb: None, ..MountCache::default() });
         assert!(!none.contains(&"--vfs-cache-max-size".to_string()));
     }

@@ -18,7 +18,7 @@ pub fn show_main(app: &AppHandle) {
 
 /// Atualiza o texto de status do menu.
 pub fn refresh(rt: &Runtime) {
-    let text = if rt.paused.load(Ordering::Relaxed) {
+    let text = if rt.paused.load(Ordering::Relaxed) || rt.auto_pause.lock().unwrap().is_some() {
         tr("Rheosync — sync paused", "Rheosync — sincronização pausada").to_string()
     } else if rt.statuses.lock().unwrap().values().any(|s| s == "syncing") {
         tr("Rheosync — syncing…", "Rheosync — sincronizando…").to_string()

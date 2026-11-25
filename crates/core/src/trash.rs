@@ -21,15 +21,25 @@ pub fn stash(file: &Path, trash_dir: &Path, now: SystemTime) -> io::Result<PathB
     Ok(dest)
 }
 
+/// Subpasta da lixeira para o que for descartado agora.
+pub fn run_dir(trash_dir: &Path, now: SystemTime) -> PathBuf {
+    let secs = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    trash_dir.join(secs.to_string())
+}
+
 /// Remove itens mais antigos que `max_age_days`. Retorna quantos removeu.
 pub fn purge(trash_dir: &Path, max_age_days: u32, now: SystemTime) -> io::Result<usize> {
     let limit = Duration::from_secs(u64::from(max_age_days) * 86_400);
     let mut removed = 0;
     for entry in fs::read_dir(trash_dir)? {
         let entry = entry?;
-        let age = now
-            .duration_since(entry.metadata()?.modified()?)
-            .unwrap_or_default();
+        // Pasta datada (`run_dir`): vale quando entrou na lixeira. O mtime é o do
+        // arquivo original e apagaria na hora um arquivo antigo recém-movido.
+        let since = match entry.file_name().to_string_lossy().parse::<u64>() {
+            Ok(secs) => SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
+            Err(_) => entry.metadata()?.modified()?,
+        };
+        let age = now.duration_since(since).unwrap_or_default();
         if age > limit {
             if entry.path().is_dir() {
                 fs::remove_dir_all(entry.path())?;
@@ -45,6 +55,19 @@ pub fn purge(trash_dir: &Path, max_age_days: u32, now: SystemTime) -> io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dated_dir_counts_from_when_it_was_trashed() {
+        let d = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let run = run_dir(d.path(), now);
+        fs::create_dir_all(&run).unwrap();
+        let f = fs::File::create(run.join("old.txt")).unwrap();
+        f.set_modified(now - Duration::from_secs(365 * 86_400)).unwrap();
+        drop(f);
+        assert_eq!(purge(d.path(), 7, now).unwrap(), 0);
+        assert_eq!(purge(d.path(), 7, now + Duration::from_secs(8 * 86_400)).unwrap(), 1);
+    }
 
     #[test]
     fn purge_only_removes_old() {

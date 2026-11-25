@@ -95,10 +95,11 @@ fn drive_email(token_json: &str) -> Option<String> {
         .get("access_token")?
         .as_str()?
         .to_string();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .into();
+    let mut config = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10)));
+    if let Some(proxy) = crate::proxy::url().and_then(|u| ureq::Proxy::new(&u).ok()) {
+        config = config.proxy(Some(proxy));
+    }
+    let agent: ureq::Agent = config.build().into();
     let body = agent
         .get("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)")
         .header("Authorization", format!("Bearer {access}"))

@@ -28,6 +28,14 @@ impl FilterSet {
         ]
     }
 
+    /// Este filtro mais outro (ex.: pasta + global).
+    pub fn merged(&self, other: &FilterSet) -> FilterSet {
+        let mut m = self.clone();
+        m.names.extend(other.names.clone());
+        m.extensions.extend(other.extensions.clone());
+        m
+    }
+
     /// Verdadeiro se algum componente do caminho casa com um nome excluído,
     /// ou se a extensão do arquivo está na lista de extensões excluídas.
     pub fn excludes(&self, path: &Path) -> bool {
@@ -45,31 +53,37 @@ impl FilterSet {
             None => false,
         }
     }
+}
 
-    /// Converte para argumentos `--filter` do rclone (`- padrão` exclui).
-    /// Nomes casam em qualquer profundidade, como arquivo ou como pasta.
-    pub fn to_rclone_args(&self) -> Vec<String> {
-        let mut rules = Vec::new();
-        for name in &self.names {
-            let n = escape_glob(name);
-            rules.push(format!("- {n}/**"));
-            rules.push(format!("- {n}"));
-        }
-        for ext in &self.extensions {
-            let e = escape_glob(ext.trim_start_matches('.'));
-            rules.push(format!("- *.{e}"));
-        }
-        rules
-            .into_iter()
-            .flat_map(|r| ["--filter".to_string(), r])
-            .collect()
+/// Conteúdo do arquivo de filtros do rclone (`--filters-file`/`--filter-from`).
+/// Precisa ser um arquivo: com `--filter` solto o bisync não percebe que o
+/// filtro mudou e trata o que saiu do filtro como apagado.
+/// `excluded`: subpastas (relativas) fora da sincronização. `only_files`: se
+/// não vazio, só esses arquivos da raiz entram.
+pub fn rules(filters: &FilterSet, excluded: &[String], only_files: &[String]) -> String {
+    let mut out = String::from("# Rheosync\n");
+    let mut rule = |r: String| {
+        out.push_str(&r);
+        out.push('\n');
+    };
+    for name in &filters.names {
+        let n = escape_glob(name);
+        rule(format!("- {n}/**"));
+        rule(format!("- {n}"));
     }
-
-    /// Combina esta `FilterSet` (ex.: por pasta) com o filtro global —
-    /// exclui se qualquer um dos dois excluir.
-    pub fn excludes_combined(&self, global: &FilterSet, path: &Path) -> bool {
-        self.excludes(path) || global.excludes(path)
+    for ext in &filters.extensions {
+        rule(format!("- *.{}", escape_glob(ext.trim_start_matches('.'))));
     }
+    for sub in excluded {
+        rule(format!("- /{}/**", escape_glob(sub)));
+    }
+    if !only_files.is_empty() {
+        for file in only_files {
+            rule(format!("+ /{}", escape_glob(file)));
+        }
+        rule("- **".into());
+    }
+    out
 }
 
 fn escape_glob(s: &str) -> String {
@@ -89,14 +103,18 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn rclone_args_escape_and_extensions() {
+    fn rules_escape_extensions_excluded_and_only_files() {
         let f = FilterSet::new(vec!["node_modules".into(), "a[b]*".into()], vec![".log".into()]);
-        let args = f.to_rclone_args();
-        assert!(args.contains(&"- node_modules/**".to_string()));
-        assert!(args.contains(&"- node_modules".to_string()));
-        assert!(args.contains(&"- a\\[b\\]\\*/**".to_string()));
-        assert!(args.contains(&"- *.log".to_string()));
-        assert_eq!(args.iter().filter(|a| *a == "--filter").count(), 5);
+        let text = rules(&f, &["Fotos/2020".into()], &[]);
+        let lines: Vec<_> = text.lines().collect();
+        assert!(lines.contains(&"- node_modules/**"));
+        assert!(lines.contains(&"- a\\[b\\]\\*/**"));
+        assert!(lines.contains(&"- *.log"));
+        assert!(lines.contains(&"- /Fotos/2020/**"));
+        assert!(!lines.contains(&"- **"));
+
+        let only = rules(&FilterSet::default(), &[], &["a?.txt".into()]);
+        assert_eq!(only, "# Rheosync\n+ /a\\?.txt\n- **\n");
     }
 
     #[test]
@@ -114,11 +132,10 @@ mod tests {
     }
 
     #[test]
-    fn combined_excludes_when_either_side_matches() {
-        let folder_filter = FilterSet::new(vec!["dist".into()], vec![]);
-        let global_filter = FilterSet::new(vec![], vec!["tmp".into()]);
-        assert!(folder_filter.excludes_combined(&global_filter, &PathBuf::from("a/dist/b")));
-        assert!(folder_filter.excludes_combined(&global_filter, &PathBuf::from("a/b.tmp")));
-        assert!(!folder_filter.excludes_combined(&global_filter, &PathBuf::from("a/b.rs")));
+    fn merged_excludes_when_either_side_matches() {
+        let m = FilterSet::new(vec!["dist".into()], vec![]).merged(&FilterSet::new(vec![], vec!["tmp".into()]));
+        assert!(m.excludes(&PathBuf::from("a/dist/b")));
+        assert!(m.excludes(&PathBuf::from("a/b.tmp")));
+        assert!(!m.excludes(&PathBuf::from("a/b.rs")));
     }
 }

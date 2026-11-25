@@ -4,12 +4,13 @@ use std::path::PathBuf;
 
 /// Os dois mecanismos de sincronização coexistem e são independentes
 /// (SDD 3.3) — nunca são estados alternáveis da mesma pasta.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncMode {
     /// Unidade virtual automática por conta (`rclone mount` + VFS cache).
     VirtualDrive,
     /// Espelhamento opt-in por pasta, com cópia física local.
+    #[default]
     Mirror,
 }
 

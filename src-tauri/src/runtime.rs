@@ -1,5 +1,6 @@
 //! Estado de execução compartilhado entre comandos, watcher, mounts e tray.
 
+use crate::{power::Reason, shell_menu::Target, status::Progress};
 use notify::RecommendedWatcher;
 use rheosync_core::state::AppState;
 use std::{
@@ -31,9 +32,19 @@ pub struct Runtime {
     pub tray_status: Mutex<Option<MenuItem<Wry>>>,
     /// Itens do menu da bandeja que mudam de idioma: pausar, configurações, sair.
     pub tray_labels: Mutex<Option<(CheckMenuItem<Wry>, MenuItem<Wry>, MenuItem<Wry>)>>,
+    /// Arquivo em transferência na sincronização em andamento.
+    pub progress: Mutex<Option<Progress>>,
+    /// Pausa por regra de rede ou energia.
+    pub auto_pause: Mutex<Option<Reason>>,
+    /// Ação do menu de clique direito esperando a janela.
+    pub pending_action: Mutex<Option<Target>>,
 }
 
 impl Runtime {
+    pub fn history_path(&self) -> PathBuf {
+        self.data_dir.join("history.jsonl")
+    }
+
     pub fn set_status(&self, folder_id: &str, status: &str) {
         self.statuses
             .lock()

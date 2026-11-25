@@ -2,12 +2,15 @@
 //!
 //! Ver docs/SDD.md — seção 3 (arquitetura de sync) e 6.1 (filtro de exclusão).
 
+pub mod conflict;
 pub mod duplicates;
-mod filter;
+pub mod filter;
+pub mod history;
 pub mod ipc;
 pub mod platform;
 mod provider;
 pub mod rclone;
+pub mod runlog;
 pub mod schedule;
 pub mod state;
 mod sync_mode;
