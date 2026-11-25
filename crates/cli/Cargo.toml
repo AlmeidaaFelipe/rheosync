@@ -1,0 +1,20 @@
+[package]
+name = "rheosync-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI companion do Rheosync"
+
+[[bin]]
+name = "rheosync"
+path = "src/main.rs"
+
+[[bin]]
+name = "rs"
+path = "src/bin/rs.rs"
+
+[dependencies]
+rheosync-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
+interprocess = "2"
+serde_json = "1"
