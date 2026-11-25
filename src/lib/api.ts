@@ -22,6 +22,24 @@ export interface Folder {
   mode: "virtual_drive" | "mirror";
   read_only: boolean;
   filters: Filters;
+  /** Caminho no Drive; ausente = nome da pasta local. */
+  remote_path?: string | null;
+  excluded?: string[];
+  only_files?: string[];
+  offline?: boolean;
+  conflict?: ConflictPolicy;
+  encrypted?: boolean;
+}
+
+export type ConflictPolicy = "keep_both" | "newer" | "older" | "larger" | "smaller" | "local" | "remote";
+
+export type ProxyMode = "system" | "none" | "manual";
+
+export interface BandwidthWindow {
+  from: string;
+  to: string;
+  upload_kbps: number;
+  download_kbps: number;
 }
 
 export type IntervalId = "hourly" | "every6_hours" | "daily" | "weekly";
@@ -38,6 +56,11 @@ export interface Settings {
   cache: { max_age_hours: number; max_size_gb: number | null };
   max_delete_percent: number;
   global_filter: Filters;
+  proxy: { mode: ProxyMode; url: string };
+  bandwidth_schedule: BandwidthWindow | null;
+  pause_on_metered: boolean;
+  pause_on_battery_below: number | null;
+  context_menu: boolean;
   onboarded: boolean;
 }
 
@@ -58,6 +81,59 @@ export interface SyncStatus {
   next_sync: string | null;
   folders: FolderStatus[];
   mounts: string[];
+  progress: Progress | null;
+  auto_pause: "metered" | "battery" | null;
+}
+
+export interface Progress {
+  folder: string;
+  file: string;
+  bytes: number;
+  total_bytes: number;
+  speed: number;
+  eta: number | null;
+}
+
+export interface Preview {
+  upload: number;
+  download: number;
+  delete: number;
+}
+
+export interface HistoryEntry {
+  time: string;
+  folder: string;
+  ok: boolean;
+  transferred: number;
+  deleted: number;
+  errors: number;
+  conflicts: number;
+  bytes: number;
+  seconds: number;
+  message: string;
+}
+
+export interface ConflictVersion {
+  path: string;
+  kind: "current" | "local" | "remote" | "copy";
+  size: number;
+  modified: number;
+}
+
+export interface FolderConflicts {
+  folder_id: string;
+  path: string;
+  conflicts: { original: string; versions: ConflictVersion[] }[];
+}
+
+/** Item do Drive sobre o qual agir (menu de clique direito ou lista de pastas). */
+export interface DriveTarget {
+  action: "open" | "link" | "offline";
+  account_id: string;
+  path: string;
+  is_dir: boolean;
+  from_mount: boolean;
+  encrypted: boolean;
 }
 
 export interface Prereqs {
@@ -81,7 +157,32 @@ export const api = {
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
   checkUpdate: () => invoke<string | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
+  openInDrive: (accountId: string, path: string) => invoke<void>("open_in_drive", { accountId, path }),
+  shareLink: (accountId: string, path: string) => invoke<string>("share_link", { accountId, path }),
+  remoteDirs: (accountId: string, path: string) => invoke<string[]>("remote_dirs", { accountId, path }),
+  makeOffline: (accountId: string, path: string, isDir: boolean) =>
+    invoke<Folder>("make_offline", { accountId, path, isDir }),
+  setFolderPassword: (folder: Folder, password: string) =>
+    invoke<void>("set_folder_password", { folder, password }),
+  previewSync: (folder: Folder) => invoke<Preview>("preview_sync", { folder }),
+  syncHistory: () => invoke<HistoryEntry[]>("sync_history"),
+  listConflicts: () => invoke<FolderConflicts[]>("list_conflicts"),
+  resolveConflict: (folderId: string, original: string, keep: string | null) =>
+    invoke<void>("resolve_conflict", { folderId, original, keep }),
+  exportDiagnostics: () => invoke<string | null>("export_diagnostics"),
+  takeShellAction: () => invoke<DriveTarget | null>("take_shell_action"),
 };
+
+/** Caminho no Drive de uma pasta espelhada. */
+export function remoteSubpath(folder: Folder): string {
+  return folder.remote_path ?? baseName(folder.path);
+}
+
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1024)));
+  return `${(bytes / 1024 ** i).toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 })} ${units[i]}`;
+}
 
 export function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;

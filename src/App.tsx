@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { desktopDir, documentDir, pictureDir } from "@tauri-apps/api/path";
 import { TitleBar } from "./components/TitleBar";
 import { Login } from "./screens/Login";
 import { Onboarding } from "./screens/Onboarding";
 import { SettingsScreen } from "./screens/settings/SettingsScreen";
 import { I18nProvider } from "./i18n";
-import { api, errorMessage, type AppState, type Folder, type SyncStatus } from "./lib/api";
+import { ItemModal } from "./components/ItemModal";
+import { ErrorBanner } from "./components/ErrorBanner";
+import { api, errorMessage, type AppState, type DriveTarget, type Folder, type SyncStatus } from "./lib/api";
 
 type Screen = "loading" | "login" | "onboarding" | "app";
 
@@ -29,6 +32,7 @@ function App() {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [target, setTarget] = useState<DriveTarget | null>(null);
 
   const reload = useCallback(async () => {
     const next = await api.getState();
@@ -65,10 +69,30 @@ function App() {
     return () => clearInterval(timer);
   }, [screen]);
 
-  const commit = useCallback((next: AppState) => {
-    setState(next);
-    api.saveState(next).catch((e) => setError(errorMessage(e)));
+  useEffect(() => {
+    // Ação do menu de clique direito: pode ter chegado antes da tela.
+    const take = () =>
+      api
+        .takeShellAction()
+        .then((t) => t && setTarget(t))
+        .catch(() => {});
+    take();
+    const unlisten = listen("shell-action", take);
+    return () => void unlisten.then((stop) => stop()).catch(() => {});
   }, []);
+
+  const commit = useCallback(
+    (next: AppState) => {
+      setError(undefined);
+      setState(next);
+      api.saveState(next).catch((e) => {
+        setError(errorMessage(e));
+        // O backend recusou: volta ao estado que ele realmente tem.
+        reload().catch(() => {});
+      });
+    },
+    [reload],
+  );
 
   const handleLogin = async (provider: string) => {
     setLoginBusy(true);
@@ -123,6 +147,8 @@ function App() {
       {screen === "app" && state && (
         <SettingsScreen state={state} status={status} onChange={commit} onReload={() => void reload()} />
       )}
+      {screen === "app" && error && <ErrorBanner message={error} onClose={() => setError(undefined)} />}
+      <ItemModal target={target} onClose={() => setTarget(null)} onChanged={() => void reload()} />
     </div>
     </I18nProvider>
   );

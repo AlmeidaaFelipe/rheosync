@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
 import { PageHeader } from "../PageHeader";
 import { SettingRow } from "../SettingRow";
 import { Switch } from "../../../components/ui/Switch";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
-import { TextInput } from "../../../components/ui/TextInput";
+import { CommitNumber } from "../../../components/ui/CommitNumber";
 import type { Settings } from "../../../lib/api";
 import type { TrashRetention } from "../types";
 import { useT, type MessageKey } from "../../../i18n";
@@ -32,46 +31,6 @@ const TRASH_OPTIONS: { value: TrashRetention; label: MessageKey }[] = [
   { value: "30d", label: "advanced.trash.30d" },
   { value: "off", label: "advanced.trash.off" },
 ];
-
-// Campo numérico que só confirma ao sair do campo ou no Enter: salvar a cada
-// tecla remontaria as unidades (banda e cache valem só ao montar).
-function CommitNumber({
-  value,
-  min,
-  max,
-  onCommit,
-  className,
-}: {
-  value: number | string;
-  min: number;
-  max?: number;
-  onCommit: (value: number) => void;
-  className?: string;
-}) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
-
-  const commit = () => {
-    const n = Math.floor(Number(draft));
-    if (!Number.isFinite(n)) return setDraft(String(value));
-    const clamped = Math.max(min, max === undefined ? n : Math.min(max, n));
-    setDraft(String(clamped));
-    if (String(clamped) !== String(value)) onCommit(clamped);
-  };
-
-  return (
-    <TextInput
-      className={className}
-      type="number"
-      min={min}
-      max={max}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-    />
-  );
-}
 
 export function AdvancedPage({
   bandwidthEnabled,

@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Folder as FolderIcon, Pencil, X } from "lucide-react";
+import { Folder as FolderIcon, Pencil, Share2, X } from "lucide-react";
+import { ItemModal } from "../../../components/ItemModal";
 import { PageHeader } from "../PageHeader";
 import { Button } from "../../../components/ui/Button";
 import { Switch } from "../../../components/ui/Switch";
 import { FolderModal } from "../../../components/FolderModal";
-import { baseName, type Account, type Folder, type SyncStatus } from "../../../lib/api";
+import { baseName, remoteSubpath, type Account, type DriveTarget, type Folder, type SyncStatus } from "../../../lib/api";
 import { useT, type TFn } from "../../../i18n";
 
 interface FoldersPageProps {
@@ -29,6 +30,7 @@ export function FoldersPage({ folders, accounts, status, onFoldersChange }: Fold
   const t = useT();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Folder>();
+  const [sharing, setSharing] = useState<DriveTarget | null>(null);
 
   const upsert = (folder: Folder) =>
     onFoldersChange(
@@ -82,12 +84,34 @@ export function FoldersPage({ folders, accounts, status, onFoldersChange }: Fold
                     {accountLabel(folder.account_id)} · {folder.path}
                   </p>
                 </div>
+                {folder.encrypted && <Badge>{t("folders.encrypted")}</Badge>}
+                {folder.offline && <Badge>{t("folders.offline")}</Badge>}
                 <span
                   title={stateOf(folder)?.startsWith("error") ? stateOf(folder) : undefined}
                   className="rounded-full bg-canvas-soft px-sm py-xxs text-[12px] text-text-muted"
                 >
                   {stateLabel(t, stateOf(folder))}
                 </span>
+                {!folder.encrypted && (
+                  <button
+                    type="button"
+                    aria-label={t("folders.share", { name: baseName(folder.path) })}
+                    title={t("folders.share", { name: baseName(folder.path) })}
+                    onClick={() =>
+                      setSharing({
+                        action: "open",
+                        account_id: folder.account_id,
+                        path: remoteSubpath(folder),
+                        is_dir: true,
+                        from_mount: false,
+                        encrypted: false,
+                      })
+                    }
+                    className="flex size-8 items-center justify-center rounded-sm text-text-muted hover:bg-canvas-soft hover:text-ink"
+                  >
+                    <Share2 className="size-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label={t("common.edit", { name: baseName(folder.path) })}
@@ -129,6 +153,11 @@ export function FoldersPage({ folders, accounts, status, onFoldersChange }: Fold
         folder={editing}
         onSave={upsert}
       />
+      <ItemModal target={sharing} onClose={() => setSharing(null)} />
     </div>
   );
+}
+
+function Badge({ children }: { children: string }) {
+  return <span className="rounded-full border border-hairline px-sm py-xxs text-[12px] text-text-muted">{children}</span>;
 }

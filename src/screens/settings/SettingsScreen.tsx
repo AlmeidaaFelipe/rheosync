@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Clock, Filter, Folder, Info, SlidersHorizontal, Users, Settings2 } from "lucide-react";
+import { Activity, Clock, Filter, Folder, Info, SlidersHorizontal, Users, Settings2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { useT, type MessageKey } from "../../i18n";
 import { api, type AppState, type IntervalId, type Settings, type SyncStatus } from "../../lib/api";
@@ -11,13 +11,16 @@ import { SchedulePage } from "./pages/SchedulePage";
 import { FiltersPage } from "./pages/FiltersPage";
 import { AdvancedPage } from "./pages/AdvancedPage";
 import { AboutPage } from "./pages/AboutPage";
+import { ActivityPage } from "./pages/ActivityPage";
+import { NetworkSettings } from "./pages/NetworkSettings";
 
-type PageId = "general" | "accounts" | "folders" | "schedule" | "filters" | "advanced" | "about";
+type PageId = "general" | "activity" | "accounts" | "folders" | "schedule" | "filters" | "advanced" | "about";
 
 const NAV_ITEMS: { id: PageId; label: MessageKey; icon: typeof Settings2 }[] = [
   { id: "general", label: "nav.general", icon: Settings2 },
   { id: "accounts", label: "nav.accounts", icon: Users },
   { id: "folders", label: "nav.folders", icon: Folder },
+  { id: "activity", label: "nav.activity", icon: Activity },
   { id: "schedule", label: "nav.schedule", icon: Clock },
   { id: "filters", label: "nav.filters", icon: Filter },
   { id: "advanced", label: "nav.advanced", icon: SlidersHorizontal },
@@ -55,8 +58,8 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
 
   return (
     <div className="flex flex-1 overflow-hidden">
-      <aside className="flex w-16 shrink-0 flex-col items-center justify-between overflow-y-auto bg-sidebar py-md">
-        <nav className="flex w-full flex-col items-center gap-xs">
+      <aside className="flex w-16 shrink-0 flex-col items-center justify-between overflow-y-auto bg-sidebar py-xs">
+        <nav className="flex w-full flex-col items-center">
           {NAV_ITEMS.map((item) => (
             <RailItem
               key={item.id}
@@ -112,6 +115,13 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
               onFoldersChange={(folders) => onChange({ ...state, folders })}
             />
           )}
+          {page === "activity" && (
+            <ActivityPage
+              folders={state.folders}
+              status={status}
+              onFoldersChange={(folders) => onChange({ ...state, folders })}
+            />
+          )}
           {page === "schedule" && (
             <SchedulePage
               enabled={settings.schedule !== null}
@@ -144,6 +154,7 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
             />
           )}
           {page === "advanced" && (
+            <>
             <AdvancedPage
               bandwidthEnabled={bandwidth !== null}
               onBandwidthEnabledChange={(on) =>
@@ -162,6 +173,8 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
               maxDelete={settings.max_delete_percent}
               onMaxDeleteChange={(max_delete_percent) => patch({ max_delete_percent })}
             />
+            <NetworkSettings settings={settings} onPatch={patch} />
+            </>
           )}
           {page === "about" && <AboutPage />}
         </div>
@@ -189,13 +202,13 @@ function RailItem({
       type="button"
       onClick={onClick}
       className={cn(
-        "relative flex w-full flex-col items-center gap-xxs px-xxs py-xs text-center transition-colors",
+        "relative flex w-full flex-col items-center gap-xxs px-xxs py-xxs text-center transition-colors",
         active ? "text-ink" : "text-text-muted hover:text-ink",
       )}
     >
       <span
         className={cn(
-          "absolute left-0 top-[14px] h-6 w-[3px] rounded-r-full bg-accent transition-opacity",
+          "absolute left-0 top-[10px] h-6 w-[3px] rounded-r-full bg-accent transition-opacity",
           active ? "opacity-100" : "opacity-0",
         )}
       />
