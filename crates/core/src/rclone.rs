@@ -29,13 +29,15 @@ pub fn bwlimit(base: Option<&Bandwidth>, window: Option<&BandwidthWindow>) -> Op
     let outside = base.map(|b| pair(b.download_kbps, b.upload_kbps));
     match window {
         None => outside,
-        Some(w) => Some(format!(
-            "{},{} {},{}",
-            w.from,
-            pair(w.download_kbps, w.upload_kbps),
-            w.to,
-            outside.unwrap_or_else(|| "off".into()),
-        )),
+        Some(w) => {
+            let mut entries = [
+                (&w.from, pair(w.download_kbps, w.upload_kbps)),
+                (&w.to, outside.unwrap_or_else(|| "off".into())),
+            ];
+            // Janela que cruza a meia-noite: a tabela segue a ordem do relógio.
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            Some(entries.map(|(time, limit)| format!("{time},{limit}")).join(" "))
+        }
     }
 }
 
@@ -164,6 +166,8 @@ mod tests {
         let w = BandwidthWindow { from: "08:00".into(), to: "18:00".into(), upload_kbps: 50, download_kbps: 0 };
         assert_eq!(bwlimit(None, Some(&w)).unwrap(), "08:00,50k:off 18:00,off");
         assert_eq!(bwlimit(Some(&base), Some(&w)).unwrap(), "08:00,50k:off 18:00,100k:200k");
+        let night = BandwidthWindow { from: "22:00".into(), to: "06:00".into(), ..w };
+        assert_eq!(bwlimit(None, Some(&night)).unwrap(), "06:00,off 22:00,50k:off");
     }
 
     #[test]

@@ -11,6 +11,26 @@ const IS_WINDOWS = navigator.userAgent.includes("Windows");
 // Mesma regra do backend: http(s)://host:porta, sem credenciais.
 const PROXY_URL = /^https?:\/\/[^\s@/]+:\d{1,5}\/?$/;
 
+// Salvar remonta as unidades: só ao sair do campo ou no Enter.
+function CommitTime({ value, other, onCommit }: { value: string; other: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    if (!draft || draft === other) return setDraft(value);
+    if (draft !== value) onCommit(draft);
+  };
+  return (
+    <TextInput
+      type="time"
+      className="mt-xxs"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+    />
+  );
+}
+
 interface Props {
   settings: Settings;
   onPatch: (changes: Partial<Settings>) => void;
@@ -64,14 +84,10 @@ export function NetworkSettings({ settings, onPatch }: Props) {
           {(["from", "to"] as const).map((key) => (
             <label key={key}>
               <span className="text-[14px] text-text-muted">{t(`advanced.window.${key}`)}</span>
-              <TextInput
-                type="time"
-                className="mt-xxs"
+              <CommitTime
                 value={window_[key]}
-                onChange={(e) => {
-                  const other = window_[key === "from" ? "to" : "from"];
-                  if (e.target.value && e.target.value !== other) patchWindow({ [key]: e.target.value });
-                }}
+                other={window_[key === "from" ? "to" : "from"]}
+                onCommit={(time) => patchWindow({ [key]: time })}
               />
             </label>
           ))}

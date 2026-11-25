@@ -102,7 +102,7 @@ pub fn resolve(
 fn applies_to(roots: &[String]) -> String {
     roots
         .iter()
-        .map(|r| format!("System.ItemPathDisplay:~<\"{}\\\"", r.trim_end_matches(['\\', '/'])))
+        .map(|r| format!("System.ParsingPath:~<\"{}\\\"", r.trim_end_matches(['\\', '/'])))
         .collect::<Vec<_>>()
         .join(" OR ")
 }
@@ -202,7 +202,7 @@ mod tests {
     fn builds_applies_to_query() {
         assert_eq!(
             applies_to(&["G:".into(), r"C:\a b\".into()]),
-            r#"System.ItemPathDisplay:~<"G:\" OR System.ItemPathDisplay:~<"C:\a b\""#
+            r#"System.ParsingPath:~<"G:\" OR System.ParsingPath:~<"C:\a b\""#
         );
     }
 }
