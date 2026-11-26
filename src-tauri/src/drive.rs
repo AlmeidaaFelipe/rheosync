@@ -27,11 +27,11 @@ fn json(out: &str) -> Option<Value> {
     serde_json::Deserializer::from_str(&out[start..]).into_iter::<Value>().next()?.ok()
 }
 
-fn web_url_from(stat: &Value) -> Option<String> {
-    let id = stat.get("ID")?.as_str()?;
+fn web_url_from(item: &Value) -> Option<String> {
+    let id = item.get("ID")?.as_str()?;
     let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     safe.then(|| {
-        if stat.get("IsDir").and_then(Value::as_bool) == Some(true) {
+        if item.get("IsDir").and_then(Value::as_bool) == Some(true) {
             format!("https://drive.google.com/drive/folders/{id}")
         } else {
             format!("https://drive.google.com/file/d/{id}/view")
@@ -39,15 +39,20 @@ fn web_url_from(stat: &Value) -> Option<String> {
     })
 }
 
+fn find_url(listing: &Value, name: &str) -> Option<String> {
+    let item = listing.as_array()?.iter().find(|i| i.get("Name").and_then(Value::as_str) == Some(name))?;
+    web_url_from(item)
+}
+
 pub fn web_url(account: &Account, path: &str) -> Result<String, String> {
     if path.is_empty() {
         return Ok("https://drive.google.com/drive/my-drive".into());
     }
-    let out = run(account, &["lsjson", "--stat"], path)?;
-    json(&out)
-        .as_ref()
-        .and_then(web_url_from)
-        .ok_or_else(|| tr("item not found on Drive", "item não encontrado no Drive").to_string())
+    // `lsjson --stat` numa pasta do Drive não traz o ID: procura na pasta pai.
+    let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let missing = || tr("item not found on Drive", "item não encontrado no Drive").to_string();
+    let out = run(account, &["lsjson"], parent).map_err(|_| missing())?;
+    json(&out).as_ref().and_then(|list| find_url(list, name)).ok_or_else(missing)
 }
 
 /// Cria o link "qualquer pessoa com o link". A confirmação é da interface.
@@ -92,6 +97,14 @@ mod tests {
         assert_eq!(stat(r#"{"ID":"x","IsDir":false}"#).unwrap(), "https://drive.google.com/file/d/x/view");
         assert!(stat(r#"{"ID":"../evil?x=1"}"#).is_none());
         assert!(stat(r#"{"Name":"local"}"#).is_none());
+    }
+
+    #[test]
+    fn finds_folders_and_files_by_name_in_the_parent_listing() {
+        let list = json(r#"[{"Name":"bw","IsDir":true,"ID":"d1"},{"Name":"a.txt","IsDir":false,"ID":"f1"}]"#).unwrap();
+        assert_eq!(find_url(&list, "bw").unwrap(), "https://drive.google.com/drive/folders/d1");
+        assert_eq!(find_url(&list, "a.txt").unwrap(), "https://drive.google.com/file/d/f1/view");
+        assert!(find_url(&list, "missing").is_none());
     }
 
     #[test]
