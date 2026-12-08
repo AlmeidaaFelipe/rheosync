@@ -21,6 +21,7 @@ export function SegmentedControl({ options, value, onChange, className }: Segmen
         <button
           key={option.value}
           type="button"
+          aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
           className={cn(
             "rounded-full px-md py-xxs text-[14px] font-medium transition-colors",

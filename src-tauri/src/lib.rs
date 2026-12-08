@@ -26,7 +26,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{atomic::AtomicBool, mpsc, Arc, Mutex},
 };
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Window, WindowEvent};
 use tauri_plugin_updater::UpdaterExt;
 
 // Bug conhecido (ver docs/SDD.md 4.2): janela fantasma no startup se a
@@ -40,6 +40,37 @@ fn app_ready(app: tauri::AppHandle) {
         return;
     }
     tray::show_main(&app);
+}
+
+/// Esconde na bandeja (avisando na primeira vez) ou encerra o app.
+fn close_main(window: &Window) {
+    let app = window.app_handle();
+    let Some(rt) = app.try_state::<Arc<Runtime>>() else {
+        let _ = window.hide();
+        return;
+    };
+    if !rt.state.lock().unwrap().settings.close_to_tray {
+        return app.exit(0); // RunEvent::Exit desmonta as unidades.
+    }
+    if close_notice(&rt).exists() {
+        let _ = window.hide();
+        return;
+    }
+    // Aviso em modal próprio (SDD 4.1); mostra a janela caso venha minimizada.
+    tray::show_main(app);
+    let _ = app.emit("close-notice", ());
+}
+
+/// Marca à parte: no state.json, um save desatualizado do frontend a apagaria.
+fn close_notice(rt: &Runtime) -> std::path::PathBuf {
+    rt.data_dir.join("close_notice_shown")
+}
+
+/// Usuário leu o aviso: não repete e esconde a janela.
+#[tauri::command]
+fn ack_close_notice(window: Window, rt: tauri::State<'_, Arc<Runtime>>) {
+    let _ = std::fs::write(close_notice(&rt), "");
+    let _ = window.hide();
 }
 
 /// Pedido vindo do menu de clique direito: valida o caminho e leva pra janela.
@@ -77,6 +108,10 @@ fn default_filter_suggestions() -> Vec<String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            // Pedido do instalador: sair desmontando as unidades.
+            if args.iter().any(|a| a == "--quit") {
+                return app.exit(0);
+            }
             match app.try_state::<Arc<Runtime>>() {
                 Some(rt) if shell_menu::parse_args(&args).is_some() => handle_shell_args(app, &rt, &args),
                 _ => tray::show_main(app),
@@ -91,13 +126,17 @@ pub fn run() {
             Some(vec!["--hidden"]),
         ))
         .on_window_event(|window, event| {
-            // Fechar só esconde — o app segue na bandeja (SDD 7.3).
+            // Botão fechar, Alt+F4 e "Fechar janela" da barra de tarefas (SDD 7.3).
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                close_main(window);
             }
         })
         .setup(|app| {
+            // `--quit` sem app aberto: não há o que fechar.
+            if std::env::args().any(|a| a == "--quit") {
+                std::process::exit(0);
+            }
             let data_dir = app.path().app_data_dir()?;
             let state_path = data_dir.join("state.json");
             let state = AppState::load(&state_path);
@@ -160,6 +199,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_ready,
+            ack_close_notice,
             default_filter_suggestions,
             commands::get_state,
             commands::save_state,

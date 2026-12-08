@@ -6,7 +6,7 @@ import { api, errorMessage } from "../../../lib/api";
 import { useT } from "../../../i18n";
 import { cn } from "../../../lib/cn";
 
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "1.0.0";
 const REPO_URL = "https://github.com/AlmeidaaFelipe/rheosync";
 const CHANGELOG_URL = "https://github.com/AlmeidaaFelipe/rheosync/blob/main/CHANGELOG.md";
 

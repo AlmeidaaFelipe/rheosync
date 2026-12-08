@@ -3313,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "rheosync-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "interprocess",
@@ -3337,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "rheosync-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "interprocess",
@@ -3347,7 +3347,7 @@ dependencies = [
 
 [[package]]
 name = "rheosync-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "serde",

@@ -5,6 +5,26 @@ import { t } from "../i18n";
 export interface Filters {
   names: string[];
   extensions: string[];
+  /** Desliga a proteção de arquivos sigilosos (só no filtro global). */
+  allow_secrets?: boolean;
+  /** Sigilosos liberados: nome ou caminho relativo. */
+  allowed?: string[];
+}
+
+export type ColorFilter = "none" | "grayscale" | "protanopia" | "deuteranopia" | "tritanopia";
+
+export interface A11y {
+  high_contrast: boolean;
+  /** 0 (padrão) a 3. */
+  text_size: number;
+  color_filter: ColorFilter;
+  reduce_motion: boolean;
+  highlight_interactive: boolean;
+  text_spacing: boolean;
+  /** Permite selecionar o texto da interface (campos de entrada sempre permitem). */
+  text_selection: boolean;
+  /** Segue o alto contraste e o movimento reduzido do sistema até o usuário ajustar algo. */
+  auto: boolean;
 }
 
 export interface Account {
@@ -61,6 +81,8 @@ export interface Settings {
   pause_on_metered: boolean;
   pause_on_battery_below: number | null;
   context_menu: boolean;
+  close_to_tray: boolean;
+  a11y: A11y;
   onboarded: boolean;
 }
 
@@ -92,6 +114,9 @@ export interface Progress {
   total_bytes: number;
   speed: number;
   eta: number | null;
+  listed: number;
+  checks: number;
+  waiting: boolean;
 }
 
 export interface Preview {
@@ -175,7 +200,18 @@ export const api = {
 
 /** Caminho no Drive de uma pasta espelhada. */
 export function remoteSubpath(folder: Folder): string {
-  return folder.remote_path ?? baseName(folder.path);
+  // Raiz de unidade ("H:\") vira "H", igual ao backend.
+  return folder.remote_path ?? baseName(folder.path).replace(/:$/, "");
+}
+
+/** Horas levam os minutos ("1h 30m"); abaixo disso, só "1m" ou "1s". */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -189,5 +225,7 @@ export function baseName(path: string): string {
 }
 
 export function errorMessage(e: unknown): string {
+  // Fora do Tauri (ex.: navegador) `window.__TAURI_INTERNALS__` não existe.
+  if (e instanceof TypeError && e.message.includes("'invoke'")) return t("error.noBackend");
   return typeof e === "string" ? e : e instanceof Error ? e.message : t("error.unexpected");
 }

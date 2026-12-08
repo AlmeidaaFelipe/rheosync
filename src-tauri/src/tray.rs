@@ -64,7 +64,7 @@ pub fn build(app: &AppHandle, rt: Arc<Runtime>) -> tauri::Result<()> {
 
     let rt_menu = rt.clone();
     let pause_item = pause.clone();
-    let mut builder = TrayIconBuilder::with_id("main")
+    let builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
         .tooltip("Rheosync")
         .show_menu_on_left_click(false)
@@ -82,9 +82,7 @@ pub fn build(app: &AppHandle, rt: Arc<Runtime>) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
-    builder.build(app)?;
+    // Recorte sem margem: o ícone do app fica minúsculo na bandeja.
+    builder.icon(tauri::include_image!("icons/tray.png")).build(app)?;
     Ok(())
 }

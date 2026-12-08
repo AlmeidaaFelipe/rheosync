@@ -3,6 +3,8 @@ import { SettingRow } from "../SettingRow";
 import { Switch } from "../../../components/ui/Switch";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { Select } from "../../../components/ui/Select";
+import { AccessibilityControls } from "../../../components/AccessibilityControls";
+import type { A11y } from "../../../lib/api";
 import type { Theme } from "../types";
 import { useT, type LanguagePref, type MessageKey } from "../../../i18n";
 
@@ -13,6 +15,10 @@ interface GeneralPageProps {
   onLanguageChange: (language: LanguagePref) => void;
   autostart: boolean;
   onAutostartChange: (value: boolean) => void;
+  closeToTray: boolean;
+  a11y: A11y;
+  onA11yChange: (value: A11y) => void;
+  onCloseToTrayChange: (value: boolean) => void;
 }
 
 const THEME_OPTIONS: { value: Theme; label: MessageKey }[] = [
@@ -34,6 +40,10 @@ export function GeneralPage({
   onLanguageChange,
   autostart,
   onAutostartChange,
+  closeToTray,
+  onCloseToTrayChange,
+  a11y,
+  onA11yChange,
 }: GeneralPageProps) {
   const t = useT();
   return (
@@ -43,6 +53,10 @@ export function GeneralPage({
       <div className="divide-y divide-hairline-soft">
         <SettingRow title={t("general.autostart")} description={t("general.autostart.desc")}>
           <Switch checked={autostart} onCheckedChange={onAutostartChange} label={t("general.autostart")} />
+        </SettingRow>
+
+        <SettingRow title={t("general.closeToTray")} description={t("general.closeToTray.desc")}>
+          <Switch checked={closeToTray} onCheckedChange={onCloseToTrayChange} label={t("general.closeToTray")} />
         </SettingRow>
 
         <SettingRow title={t("general.theme")} description={t("general.theme.desc")}>
@@ -62,6 +76,11 @@ export function GeneralPage({
             />
           </div>
         </SettingRow>
+      </div>
+
+      <h2 className="mt-xl text-[16px] font-medium text-ink">{t("general.accessibility.title")}</h2>
+      <div className="mt-xs">
+        <AccessibilityControls value={a11y} onChange={onA11yChange} layout="page" />
       </div>
     </div>
   );

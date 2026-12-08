@@ -2,7 +2,7 @@
 
 [English](PRIVACY.md) | Português (Brasil)
 
-Última atualização: 2026-11-25
+Última atualização: 2026-12-03
 
 O Rheosync é um aplicativo de código aberto que roda no seu computador e
 sincroniza arquivos com o seu Google Drive. Não existe servidor do Rheosync:
@@ -19,8 +19,10 @@ seu e-mail para identificar a conta no app.
 - Os tokens de acesso ficam no cofre do sistema (Windows Credential Manager
   ou Keychain), nunca em arquivo de texto.
 - As configurações do app ficam em um arquivo local (`state.json`).
+- Arquivos que costumam guardar segredos (`.env`, chaves privadas, arquivos de credenciais e tokens) não são sincronizados pelas pastas espelhadas, a menos que você os libere ou desligue isso em Filtros. A identificação é só pelo nome.
 - As senhas das pastas cifradas ficam no mesmo cofre de credenciais.
 - O histórico de sincronização e os arquivos substituídos (lixeira local) ficam no seu computador.
+- Os logs de sincronização, que contêm nomes de arquivos e pastas, ficam no seu computador; os tokens são removidos deles.
 - Um link público só é criado quando você confirma; qualquer pessoa com ele abre o item.
 - O arquivo de diagnóstico só é gravado quando você o exporta, e nunca é enviado.
 - O app não usa telemetria, análises nem publicidade.

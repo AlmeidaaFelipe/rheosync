@@ -183,6 +183,14 @@ mod tests {
     }
 
     #[test]
+    fn resolves_files_inside_a_drive_root_mirror() {
+        let (a, _, m) = world();
+        let root = Folder { path: r"H:\".into(), account_id: "a".into(), ..Folder::default() };
+        let t = resolve(Action::Link, r"h:\x\y.txt", false, &a, &[root], &m).unwrap();
+        assert_eq!(t.path, "H/x/y.txt");
+    }
+
+    #[test]
     fn rejects_outside_and_traversal() {
         for bad in [r"C:\Windows\win.ini", r"G:\..\x", r"G:\a\..\..\b", r"G:\", r"H:\a", r"C:\Users\me\Docs2\a", ""] {
             assert!(run(bad).is_none(), "{bad}");

@@ -95,6 +95,11 @@ pub fn sync_args(o: &SyncArgs) -> Vec<String> {
             local,
             o.remote.into(),
             "--resilient".into(),
+            // Atualizar ou desligar interrompe a rodada: sem isto o arquivo de
+            // trava ficaria para sempre.
+            "--recover".into(),
+            "--max-lock".into(),
+            "2m".into(),
             "--max-delete".into(),
             o.max_delete_percent.to_string(),
             "--filters-file".into(),

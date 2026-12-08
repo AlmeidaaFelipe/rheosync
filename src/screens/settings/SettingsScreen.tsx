@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Activity, Clock, Filter, Folder, Info, SlidersHorizontal, Users, Settings2 } from "lucide-react";
+import { ArrowLeft, Clock, Filter, Folder, House, Info, Settings, SlidersHorizontal, Users, Settings2 } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { useT, type MessageKey } from "../../i18n";
-import { api, type AppState, type IntervalId, type Settings, type SyncStatus } from "../../lib/api";
+import { api, type AppState, type IntervalId, type Settings as AppSettings, type SyncStatus } from "../../lib/api";
+import { useEffectiveA11y } from "../../lib/a11y";
 import type { Theme, TrashRetention } from "./types";
 import { GeneralPage } from "./pages/GeneralPage";
 import { AccountsPage } from "./pages/AccountsPage";
@@ -14,13 +15,18 @@ import { AboutPage } from "./pages/AboutPage";
 import { ActivityPage } from "./pages/ActivityPage";
 import { NetworkSettings } from "./pages/NetworkSettings";
 
-type PageId = "general" | "activity" | "accounts" | "folders" | "schedule" | "filters" | "advanced" | "about";
+type PageId = "home" | "folders" | "accounts" | "general" | "schedule" | "filters" | "advanced" | "about";
 
-const NAV_ITEMS: { id: PageId; label: MessageKey; icon: typeof Settings2 }[] = [
-  { id: "general", label: "nav.general", icon: Settings2 },
-  { id: "accounts", label: "nav.accounts", icon: Users },
+type NavItem = { id: PageId; label: MessageKey; icon: typeof Settings2 };
+
+const MAIN_ITEMS: NavItem[] = [
+  { id: "home", label: "nav.home", icon: House },
   { id: "folders", label: "nav.folders", icon: Folder },
-  { id: "activity", label: "nav.activity", icon: Activity },
+  { id: "accounts", label: "nav.accounts", icon: Users },
+];
+
+const CONFIG_ITEMS: NavItem[] = [
+  { id: "general", label: "nav.general", icon: Settings2 },
   { id: "schedule", label: "nav.schedule", icon: Clock },
   { id: "filters", label: "nav.filters", icon: Filter },
   { id: "advanced", label: "nav.advanced", icon: SlidersHorizontal },
@@ -46,21 +52,30 @@ const kbps = (value: string) => Math.max(0, Math.floor(Number(value) || 0));
 // recebe uma fatia e devolve mudanças via `onChange`.
 export function SettingsScreen({ state, status, onChange, onReload }: SettingsScreenProps) {
   const t = useT();
-  const [page, setPage] = useState<PageId>("general");
+  const [page, setPage] = useState<PageId>("home");
+  // Página do menu principal para onde o "Voltar" das configurações retorna.
+  const [lastMain, setLastMain] = useState<PageId>("home");
+  // Trocar de menu desmonta o botão focado: o foco vai para o equivalente no outro.
+  const [switched, setSwitched] = useState(false);
+  const inConfig = page === "about" || CONFIG_ITEMS.some((item) => item.id === page);
   const { settings } = state;
 
-  const patch = (changes: Partial<Settings>) =>
+  const patch = (changes: Partial<AppSettings>) =>
     onChange({ ...state, settings: { ...settings, ...changes } });
 
+  const a11y = useEffectiveA11y(settings.a11y);
   const bandwidth = settings.bandwidth;
-  const patchBandwidth = (changes: Partial<NonNullable<Settings["bandwidth"]>>) =>
+  const patchBandwidth = (changes: Partial<NonNullable<AppSettings["bandwidth"]>>) =>
     patch({ bandwidth: { upload_kbps: 0, download_kbps: 0, ...bandwidth, ...changes } });
 
   return (
     <div className="flex flex-1 overflow-hidden">
-      <aside className="flex w-16 shrink-0 flex-col items-center justify-between overflow-y-auto bg-sidebar py-xs">
+      <aside className="flex w-max min-w-[80px] shrink-0 flex-col items-center justify-between overflow-y-auto overflow-x-hidden bg-sidebar py-xs">
         <nav className="flex w-full flex-col items-center">
-          {NAV_ITEMS.map((item) => (
+          {inConfig && (
+            <RailItem autoFocus active={false} icon={ArrowLeft} label={t("nav.back")} onClick={() => setPage(lastMain)} />
+          )}
+          {(inConfig ? CONFIG_ITEMS : MAIN_ITEMS).map((item) => (
             <RailItem
               key={item.id}
               active={page === item.id}
@@ -72,7 +87,22 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
         </nav>
 
         <div className="flex w-full flex-col items-center gap-xs border-t border-hairline-soft pt-sm">
-          <RailItem active={page === "about"} icon={Info} label={t("nav.about")} onClick={() => setPage("about")} />
+          {inConfig ? (
+            <RailItem key="about" active={page === "about"} icon={Info} label={t("nav.about")} onClick={() => setPage("about")} />
+          ) : (
+            <RailItem
+              key="settings"
+              autoFocus={switched}
+              active={false}
+              icon={Settings}
+              label={t("nav.settings")}
+              onClick={() => {
+                setSwitched(true);
+                setLastMain(page);
+                setPage("general");
+              }}
+            />
+          )}
         </div>
       </aside>
 
@@ -84,6 +114,10 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
               onThemeChange={(theme) => patch({ theme })}
               language={settings.language}
               onLanguageChange={(language) => patch({ language })}
+              closeToTray={settings.close_to_tray}
+              onCloseToTrayChange={(close_to_tray) => patch({ close_to_tray })}
+              a11y={a11y}
+              onA11yChange={(a11y) => patch({ a11y })}
               autostart={settings.autostart}
               onAutostartChange={(autostart) => {
                 patch({ autostart });
@@ -115,7 +149,7 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
               onFoldersChange={(folders) => onChange({ ...state, folders })}
             />
           )}
-          {page === "activity" && (
+          {page === "home" && (
             <ActivityPage
               folders={state.folders}
               status={status}
@@ -143,6 +177,14 @@ export function SettingsScreen({ state, status, onChange, onReload }: SettingsSc
           )}
           {page === "filters" && (
             <FiltersPage
+              allowed={settings.global_filter.allowed ?? []}
+              onAllowedChange={(allowed) =>
+                patch({ global_filter: { ...settings.global_filter, allowed } })
+              }
+              protectSecrets={!settings.global_filter.allow_secrets}
+              onProtectSecretsChange={(on) =>
+                patch({ global_filter: { ...settings.global_filter, allow_secrets: !on } })
+              }
               nameFilter={settings.global_filter.names}
               onNameFilterChange={(names) =>
                 patch({ global_filter: { ...settings.global_filter, names } })
@@ -191,7 +233,9 @@ function RailItem({
   icon: Icon,
   label,
   onClick,
+  autoFocus,
 }: {
+  autoFocus?: boolean;
   active: boolean;
   icon: typeof Settings2;
   label: string;
@@ -200,6 +244,8 @@ function RailItem({
   return (
     <button
       type="button"
+      autoFocus={autoFocus}
+      aria-current={active ? "page" : undefined}
       onClick={onClick}
       className={cn(
         "relative flex w-full flex-col items-center gap-xxs px-xxs py-xxs text-center transition-colors",
@@ -218,9 +264,9 @@ function RailItem({
           active && "bg-canvas-soft",
         )}
       >
-        <Icon className="size-4" />
+        <Icon className="size-5" />
       </span>
-      <span className="text-[10px] leading-tight">{label}</span>
+      <span className="text-[11px] leading-tight">{label}</span>
     </button>
   );
 }

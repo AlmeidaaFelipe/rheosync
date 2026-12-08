@@ -16,6 +16,9 @@ pub struct Progress {
     pub speed: f64,
     /// Segundos restantes, quando o rclone sabe estimar.
     pub eta: Option<f64>,
+    pub listed: u64,
+    pub checks: u64,
+    pub waiting: bool,
 }
 
 #[derive(Serialize)]

@@ -1,6 +1,7 @@
 # Instruções/config do Claude — não versionadas
 CLAUDE.md
 AGENTS.md
+.agents/
 .claude/
 .playwright-mcp/
 
@@ -42,3 +43,43 @@ Thumbs.db
 
 # Sidecar rclone (baixar com scripts/fetch-rclone.ps1)
 src-tauri/binaries/
+
+# Segredos e ambiente — nunca versionar (use .env.example como modelo)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Instruções de outros agentes de IA e ferramentas locais — não versionadas
+GEMINI.md
+.gemini/
+.cursor/
+.codex/
+.windsurf/
+.mcp.json
+graphify-out/
+
+# Mock temporário para ajustar o design no navegador
+dev-mock.html
+dev-mock.tsx
+
+# Instaladores e artefatos de release — não são distribuídos pelo repositório
+*.msi
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+latest.json
+*.sig
+
+# Caches e relatórios
+.eslintcache
+*.tsbuildinfo
+.pnpm-store/
+coverage/

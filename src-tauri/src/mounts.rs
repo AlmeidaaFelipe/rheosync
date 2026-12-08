@@ -55,8 +55,7 @@ fn mount_missing(rt: &Runtime) -> Result<(), String> {
         }
         let Some(point) = free_mountpoint(&account.email, account.mount_letter) else { continue };
         let args = mount_args(&remote_name(&account.id), &point, &account.email, bw.as_deref(), &cache);
-        let child = rc::command(&args, &rc::account_env(&account)?)?
-            .spawn()
+        let child = rc::spawn(&mut rc::command(&args, &rc::account_env(&account)?)?)
             .map_err(|e| format!("falha ao montar {}: {e}", account.email))?;
         mounts.insert(account.id.clone(), (child, point));
     }

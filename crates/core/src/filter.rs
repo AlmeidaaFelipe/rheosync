@@ -11,11 +11,63 @@ pub struct FilterSet {
     pub names: Vec<String>,
     /// Extensões a excluir, sem o ponto, ex.: "log", "tmp".
     pub extensions: Vec<String>,
+    /// Desliga a proteção de `SECRET_NAMES`. Vale a do filtro global.
+    #[serde(default)]
+    pub allow_secrets: bool,
+    /// Sigilosos liberados pelo usuário: nome (qualquer profundidade) ou
+    /// caminho relativo à pasta. Não vence as exclusões dele.
+    #[serde(default)]
+    pub allowed: Vec<String>,
+}
+
+/// Arquivos e pastas sigilosos, fora da sincronização por padrão. `*` casa
+/// qualquer trecho de um nome; maiúsculas não importam. A lista exibida em
+/// Filtros (FiltersPage.tsx) acompanha esta.
+const SECRET_NAMES: [&str; 36] = [
+    ".env", ".env.*", "*.env", ".envrc", ".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials",
+    ".htpasswd", ".ssh", ".aws", ".gnupg", ".azure", ".kube", "id_rsa", "id_dsa", "id_ecdsa",
+    "id_ed25519", "*.pem", "*.key", "*.pfx", "*.p12", "*.ppk", "*.keystore", "*.jks", "*.tfstate",
+    "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml", "token.json", "tokens.json",
+    "client_secret*.json", "service-account*.json", "service_account*.json",
+];
+
+/// Modelos sem segredo: o arquivo sincroniza apesar de `.env.*`.
+const SECRET_EXCEPTIONS: [&str; 3] = [".env.example", ".env.sample", ".env.template"];
+
+/// `allowed` como o rclone vê: barras `/`, sem barra nas pontas.
+fn allowed_entry(entry: &str) -> Option<String> {
+    let entry = entry.trim().replace('\\', "/");
+    let entry = entry.trim_matches('/');
+    (!entry.is_empty()).then(|| entry.to_string())
+}
+
+fn is_secret(name: &str, is_last: bool) -> bool {
+    let name = name.to_ascii_lowercase();
+    if is_last && SECRET_EXCEPTIONS.contains(&name.as_str()) {
+        return false;
+    }
+    SECRET_NAMES.iter().any(|pattern| match pattern.split_once('*') {
+        None => name == *pattern,
+        Some((start, end)) => {
+            name.len() >= start.len() + end.len() && name.starts_with(start) && name.ends_with(end)
+        }
+    })
+}
+
+/// Glob do rclone sem diferenciar maiúsculas. `{{(?i)}}` faria o rclone deixar
+/// de pular pastas excluídas na listagem; classes `[aA]` não.
+fn any_case(glob: &str) -> String {
+    glob.chars()
+        .map(|c| match c.is_ascii_alphabetic() {
+            true => format!("[{c}{}]", c.to_ascii_uppercase()),
+            false => c.to_string(),
+        })
+        .collect()
 }
 
 impl FilterSet {
     pub fn new(names: Vec<String>, extensions: Vec<String>) -> Self {
-        Self { names, extensions }
+        Self { names, extensions, ..Self::default() }
     }
 
     /// Sugestões pré-populadas para o filtro global (SDD 6.1).
@@ -33,7 +85,17 @@ impl FilterSet {
         let mut m = self.clone();
         m.names.extend(other.names.clone());
         m.extensions.extend(other.extensions.clone());
+        m.allow_secrets = other.allow_secrets;
+        m.allowed.extend(other.allowed.clone());
         m
+    }
+
+    fn is_allowed(&self, path: &Path) -> bool {
+        let unix = path.to_string_lossy().replace('\\', "/");
+        self.allowed.iter().filter_map(|e| allowed_entry(e)).any(|e| match e.contains('/') {
+            true => unix == e || unix.starts_with(&format!("{e}/")),
+            false => unix.split('/').any(|part| part == e),
+        })
     }
 
     /// Verdadeiro se algum componente do caminho casa com um nome excluído,
@@ -45,6 +107,13 @@ impl FilterSet {
                 .any(|excluded| component.as_os_str() == excluded.as_str())
         });
         if name_excluded {
+            return true;
+        }
+        let count = path.components().count();
+        if !self.allow_secrets
+            && !self.is_allowed(path)
+            && path.components().enumerate().any(|(i, c)| is_secret(&c.as_os_str().to_string_lossy(), i + 1 == count))
+        {
             return true;
         }
 
@@ -76,6 +145,24 @@ pub fn rules(filters: &FilterSet, excluded: &[String], only_files: &[String]) ->
     }
     for sub in excluded {
         rule(format!("- /{}/**", escape_glob(sub)));
+    }
+    // Arquivos escolhidos um a um são decisão explícita do usuário.
+    if !filters.allow_secrets && only_files.is_empty() {
+        for entry in filters.allowed.iter().filter_map(|e| allowed_entry(e)) {
+            let root = if entry.contains('/') { "/" } else { "" };
+            let e = escape_glob(&entry);
+            rule(format!("+ {root}{e}/**"));
+            rule(format!("+ {root}{e}"));
+        }
+        for pattern in SECRET_NAMES {
+            rule(format!("- {}/**", any_case(pattern)));
+        }
+        for name in SECRET_EXCEPTIONS {
+            rule(format!("+ {}", any_case(name)));
+        }
+        for pattern in SECRET_NAMES {
+            rule(format!("- {}", any_case(pattern)));
+        }
     }
     if !only_files.is_empty() {
         for file in only_files {
@@ -115,6 +202,34 @@ mod tests {
 
         let only = rules(&FilterSet::default(), &[], &["a?.txt".into()]);
         assert_eq!(only, "# Rheosync\n+ /a\\?.txt\n- **\n");
+    }
+
+    #[test]
+    fn secrets_are_excluded_unless_turned_off() {
+        let f = FilterSet::default();
+        for path in [".env", "a/.ENV.local", "a/prod.env", ".ssh/config", "a/id_rsa", "a/Server.PEM", "client_secret_1.json"] {
+            assert!(f.excludes(&PathBuf::from(path)), "{path}");
+        }
+        for path in [".env.example", "a/environment.ts", "a/credentials/mod.rs", "keys.txt"] {
+            assert!(!f.excludes(&PathBuf::from(path)), "{path}");
+        }
+        assert!(rules(&f, &[], &[]).contains("- *.[pP][eE][mM]\n"));
+        let off = f.merged(&FilterSet { allow_secrets: true, ..FilterSet::default() });
+        assert!(!off.excludes(&PathBuf::from(".env")));
+        assert_eq!(rules(&off, &[], &[]), "# Rheosync\n");
+    }
+
+    #[test]
+    fn allowed_secrets_pass_but_user_exclusions_still_win() {
+        let f = FilterSet {
+            names: vec!["dist".into()],
+            allowed: vec![".npmrc".into(), r"\app\.env".into()],
+            ..FilterSet::default()
+        };
+        assert!(!f.excludes(&PathBuf::from("x/.npmrc")));
+        assert!(!f.excludes(&PathBuf::from("app/.env")));
+        assert!(f.excludes(&PathBuf::from("other/.env")));
+        assert!(f.excludes(&PathBuf::from("dist/.npmrc")));
     }
 
     #[test]

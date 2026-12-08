@@ -75,19 +75,46 @@ pub struct Folder {
     pub encrypted: bool,
 }
 
+/// Pastas de sistema na raiz de um volume Windows: o acesso é negado ou é lixo.
+const VOLUME_SYSTEM_DIRS: [&str; 4] = ["$RECYCLE.BIN", "$Recycle.Bin", "System Volume Information", "Config.Msi"];
+
 impl Folder {
+    /// Raiz de unidade (`H:\`) ou de compartilhamento: não tem nome de pasta.
+    fn is_volume_root(&self) -> bool {
+        self.path.has_root() && self.path.parent().is_none()
+    }
+
+    /// Nome da pasta local; numa raiz de unidade, a letra (`H:\` → `H`).
+    pub fn name(&self) -> String {
+        if let Some(n) = self.path.file_name() {
+            return n.to_string_lossy().into_owned();
+        }
+        let text = self.path.to_string_lossy();
+        text.split(['\\', '/']).rfind(|s| !s.is_empty()).unwrap_or_default().trim_end_matches(':').to_string()
+    }
+
+    /// Subpastas fora da sincronização, incluindo as de sistema do volume.
+    pub fn all_excluded(&self) -> Vec<String> {
+        let mut all = self.excluded.clone();
+        if self.is_volume_root() {
+            all.extend(VOLUME_SYSTEM_DIRS.map(String::from));
+        }
+        all
+    }
+
     /// Caminho relativo à raiz da conta no provedor.
     pub fn remote_subpath(&self) -> String {
-        self.remote_path.clone().unwrap_or_else(|| {
-            self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-        })
+        self.remote_path.clone().unwrap_or_else(|| self.name())
     }
 
     /// `rel` (relativo à pasta local) fica fora da sincronização?
     pub fn ignores(&self, global: &FilterSet, rel: &Path) -> bool {
         let unix = rel.to_string_lossy().replace('\\', "/");
-        self.filters.merged(global).excludes(rel)
-            || self.excluded.iter().any(|e| unix == *e || unix.starts_with(&format!("{e}/")))
+        let mut filters = self.filters.merged(global);
+        // Arquivos escolhidos um a um entram mesmo que pareçam sigilosos.
+        filters.allow_secrets |= !self.only_files.is_empty();
+        filters.excludes(rel)
+            || self.all_excluded().iter().any(|e| unix == *e || unix.starts_with(&format!("{e}/")))
             || (!self.only_files.is_empty() && !self.only_files.contains(&unix))
     }
 }
@@ -148,6 +175,52 @@ pub struct Schedule {
     pub at: String,
 }
 
+/// Filtro de cor aplicado à janela inteira.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorFilter {
+    #[default]
+    None,
+    Grayscale,
+    Protanopia,
+    Deuteranopia,
+    Tritanopia,
+}
+
+/// Recursos de acessibilidade, todos independentes e desligados por padrão.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Accessibility {
+    pub high_contrast: bool,
+    /// Nível de tamanho do texto, 0 (padrão) a 3.
+    pub text_size: u8,
+    pub color_filter: ColorFilter,
+    pub reduce_motion: bool,
+    /// Destaca links e elementos interativos.
+    pub highlight_interactive: bool,
+    /// Espaçamento de texto do WCAG 1.4.12.
+    pub text_spacing: bool,
+    /// Permite selecionar o texto da interface; desligado, a seleção fica bloqueada (campos de entrada não são afetados).
+    pub text_selection: bool,
+    /// Ligado: segue o alto contraste e o movimento reduzido do sistema. Qualquer ajuste manual desliga.
+    pub auto: bool,
+}
+
+impl Default for Accessibility {
+    fn default() -> Self {
+        Self {
+            high_contrast: false,
+            text_size: 0,
+            color_filter: ColorFilter::None,
+            reduce_motion: false,
+            highlight_interactive: false,
+            text_spacing: false,
+            text_selection: false,
+            auto: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -174,6 +247,10 @@ pub struct Settings {
     pub pause_on_battery_below: Option<u8>,
     /// Itens do Rheosync no menu de clique direito do Explorer.
     pub context_menu: bool,
+    /// Fechar a janela esconde na bandeja; desligado, encerra o app.
+    pub close_to_tray: bool,
+    /// Preferências de acessibilidade (menu da barra superior e Configurações > Geral).
+    pub a11y: Accessibility,
     /// Onboarding já concluído.
     pub onboarded: bool,
 }
@@ -197,6 +274,8 @@ impl Default for Settings {
             pause_on_metered: false,
             pause_on_battery_below: None,
             context_menu: false,
+            close_to_tray: true,
+            a11y: Accessibility::default(),
             onboarded: false,
         }
     }
@@ -322,7 +401,7 @@ pub fn valid_rel_path(p: &str) -> bool {
 
 /// Quebra de linha viraria uma regra extra no arquivo de filtros.
 fn valid_filters(f: &FilterSet) -> bool {
-    f.names.iter().chain(&f.extensions).all(|s| !s.contains(['\n', '\r', '\0']))
+    f.names.iter().chain(&f.extensions).chain(&f.allowed).all(|s| !s.contains(['\n', '\r', '\0']))
 }
 
 fn valid_proxy_url(url: &str) -> bool {
@@ -340,6 +419,19 @@ fn valid_proxy_url(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a11y_defaults_and_ignores_legacy_flag() {
+        let s: AppState = serde_json::from_str(
+            r#"{"settings":{"accessibility":true,"a11y":{"text_size":2,"color_filter":"tritanopia"}}}"#,
+        )
+        .unwrap();
+        let a = s.settings.a11y;
+        assert_eq!((a.text_size, a.color_filter, a.high_contrast), (2, ColorFilter::Tritanopia, false));
+        assert!(a.auto && !a.text_selection);
+        let manual: Accessibility = serde_json::from_str(r#"{"auto":false}"#).unwrap();
+        assert!(!manual.auto);
+    }
 
     #[test]
     fn roundtrip() {
@@ -447,6 +539,22 @@ mod tests {
         assert_eq!(s.folders[0].remote_subpath(), "Docs");
         assert_eq!(s.settings.proxy.mode, ProxyMode::System);
         assert!(!s.settings.context_menu);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_root_is_a_valid_folder_named_by_its_letter() {
+        let root = Folder { path: r"H:\".into(), ..folder() };
+        assert_eq!(root.remote_subpath(), "H");
+        assert!(state_with(root.clone()).validate().is_ok());
+        let global = FilterSet::default();
+        assert!(root.ignores(&global, Path::new(r"System Volume Information\x")));
+        assert!(root.ignores(&global, Path::new(r"$RECYCLE.BIN\x")));
+        assert!(root.ignores(&global, Path::new(r"Config.Msi\x")));
+        assert!(!root.ignores(&global, Path::new("a.txt")));
+        let normal = Folder { path: r"C:\Docs".into(), ..folder() };
+        assert_eq!(normal.remote_subpath(), "Docs");
+        assert!(normal.all_excluded().is_empty());
     }
 
     #[test]

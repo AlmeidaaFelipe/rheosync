@@ -74,9 +74,11 @@ pub fn save_state(rt: Rt, state: AppState) -> Result<(), String> {
     }
     proxy::set(&state.settings.proxy);
     let remount = mount_key(&rt.state.lock().unwrap()) != mount_key(&state);
+    let added = sync::new_mirror_ids(&rt.state.lock().unwrap().folders, &state.folders);
     *rt.state.lock().unwrap() = state;
     persist(&rt)?;
     sync::restart_watchers(&rt);
+    sync::enqueue(&rt, &added);
     let rt = rt.inner().clone();
     std::thread::spawn(move || {
         let _ = if remount { mounts::remount(&rt) } else { mounts::mount_all(&rt) };

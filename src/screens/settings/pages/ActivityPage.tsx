@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { PageHeader } from "../PageHeader";
 import { Button } from "../../../components/ui/Button";
+import { Modal } from "../../../components/Modal";
 import {
   api,
   baseName,
   errorMessage,
   formatBytes,
+  formatDuration,
   remoteSubpath,
   type Folder,
   type FolderConflicts,
@@ -22,16 +24,70 @@ interface ActivityPageProps {
 }
 
 const when = (value: string | number) => new Date(value).toLocaleString(document.documentElement.lang);
+// O backend manda o horário como texto: formata se for uma data válida.
+const whenOr = (value: string) => (Number.isNaN(Date.parse(value)) ? value : when(value));
 
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Section({
+  title,
+  action,
+  className = "mb-xl",
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <section className="mb-xl">
+    <section className={className}>
       <div className="mb-xs flex items-center justify-between gap-sm">
         <h2 className="text-[16px] font-medium text-ink">{title}</h2>
         {action}
       </div>
       {children}
     </section>
+  );
+}
+
+// Listas dos popups: o cabeçalho fica fixo e só a lista rola.
+const SCROLL = "max-h-[min(60vh,420px)] overflow-y-auto";
+
+function SummaryCard({
+  title,
+  badge,
+  highlight,
+  text,
+  textTitle,
+  action,
+  onAction,
+}: {
+  title: string;
+  badge?: number;
+  highlight?: boolean;
+  text: string;
+  textTitle?: string;
+  action: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col justify-between gap-xs rounded-md border border-hairline-soft p-sm">
+      <div className="min-w-0">
+        <div className="flex items-start justify-between gap-xs">
+          <h2 className="text-[14px] font-medium text-ink">{title}</h2>
+          {badge ? (
+            <span className={`rounded-full px-xs text-[12px] ${highlight ? "bg-accent text-on-primary" : "bg-field text-ink"}`}>
+              {badge}
+            </span>
+          ) : null}
+        </div>
+        <p className="mt-xxs line-clamp-2 break-words text-[12px] text-text-muted" title={textTitle ?? text}>
+          {text}
+        </p>
+      </div>
+      <Button variant="outline" onClick={onAction}>
+        {action}
+      </Button>
+    </div>
   );
 }
 
@@ -44,6 +100,7 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [conflicts, setConflicts] = useState<FolderConflicts[]>([]);
   const [exported, setExported] = useState<string>();
+  const [open, setOpen] = useState<"conflicts" | "offline" | "history" | null>(null);
   const [error, setError] = useState<string>();
   const progress = status?.progress;
 
@@ -61,6 +118,10 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
     api.resolveConflict(folderId, original, keep).then(loadConflicts).catch(fail);
 
   const offline = folders.filter((f) => f.offline);
+  const conflictCount = conflicts.reduce((n, f) => n + f.conflicts.length, 0);
+  // Sem bytes pendentes (nenhum ainda, ou todos enviados): o rclone está listando e comparando.
+  const checking = progress != null && (!progress.total_bytes || progress.bytes >= progress.total_bytes);
+  const count = (n: number) => n.toLocaleString(document.documentElement.lang);
   const percent = progress?.total_bytes ? Math.min(100, (progress.bytes / progress.total_bytes) * 100) : 0;
 
   return (
@@ -73,7 +134,22 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
         </p>
       )}
 
-      <Section title={t("activity.progress")}>
+      {status && (
+        <dl className="mb-lg grid grid-cols-3 gap-xs">
+          {[
+            [t("home.status"), status.paused || status.auto_pause ? t("folders.state.paused") : t("home.active")],
+            [t("home.lastSync"), status.last_sync ? whenOr(status.last_sync) : "—"],
+            [t("home.nextSync"), status.next_sync ? whenOr(status.next_sync) : t("home.realtime")],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-sm bg-field px-md py-sm">
+              <dt className="text-[12px] text-text-muted">{label}</dt>
+              <dd className="text-[14px] text-ink">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      <Section title={t("activity.progress")} className="mb-lg">
         {status?.auto_pause && (
           <p className="mb-xs text-[14px] text-ink">
             {status.auto_pause === "metered" ? t("activity.pausedMetered") : t("activity.pausedBattery")}
@@ -88,20 +164,34 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
             <div
               role="progressbar"
               aria-label={t("activity.progress")}
-              aria-valuenow={Math.round(percent)}
+              aria-valuenow={checking ? undefined : Math.round(percent)}
               aria-valuemin={0}
               aria-valuemax={100}
               className="my-xs h-1 rounded-full bg-track"
             >
-              <div className="h-1 rounded-full bg-accent" style={{ width: `${percent}%` }} />
+              <div
+                className={`h-1 rounded-full bg-accent ${checking ? "animate-pulse motion-reduce:animate-none" : ""}`}
+                style={{ width: checking ? "100%" : `${percent}%` }}
+              />
             </div>
             <p className="text-[12px] text-text-muted">
-              {t("activity.progressLine", {
-                done: formatBytes(progress.bytes),
-                total: formatBytes(progress.total_bytes),
-                speed: formatBytes(progress.speed),
-              })}
-              {progress.eta != null && ` · ${t("activity.eta", { seconds: Math.round(progress.eta) })}`}
+              {progress.waiting ? (
+                t("activity.waiting")
+              ) : (
+                <>
+                  {t("activity.checking", { listed: count(progress.listed), checks: count(progress.checks) })}
+                  {progress.total_bytes > 0 && (
+                    <span className="block">
+                      {t("activity.progressLine", {
+                        done: formatBytes(progress.bytes),
+                        total: formatBytes(progress.total_bytes),
+                        speed: formatBytes(progress.speed),
+                      })}
+                      {!checking && progress.eta != null && ` · ${t("activity.eta", { time: formatDuration(progress.eta) })}`}
+                    </span>
+                  )}
+                </>
+              )}
             </p>
           </div>
         ) : (
@@ -109,19 +199,54 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
         )}
       </Section>
 
-      <Section
-        title={t("activity.conflicts")}
-        action={
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(128px,1fr))] gap-sm">
+        <SummaryCard
+          title={t("activity.conflicts")}
+          badge={conflictCount}
+          highlight
+          text={conflictCount === 0 ? t("activity.noConflicts") : t("activity.conflictsPending")}
+          action={t("activity.open")}
+          onAction={() => setOpen("conflicts")}
+        />
+        <SummaryCard
+          title={t("activity.offline")}
+          badge={offline.length}
+          text={offline.length === 0 ? t("activity.noOffline") : offline.map((f) => remoteSubpath(f) || "/").join(", ")}
+          action={t("activity.open")}
+          onAction={() => setOpen("offline")}
+        />
+        <SummaryCard
+          title={t("activity.history")}
+          badge={history.length}
+          text={history[0] ? `${baseName(history[0].folder)} · ${when(history[0].time)}` : t("activity.noHistory")}
+          action={t("activity.open")}
+          onAction={() => setOpen("history")}
+        />
+        <SummaryCard
+          title={t("activity.diagnostics")}
+          text={exported ? t("activity.exported", { path: exported }) : t("activity.diagnostics.short")}
+          textTitle={t("activity.diagnostics.desc")}
+          action={t("activity.diagnostics.button")}
+          onAction={() =>
+            api
+              .exportDiagnostics()
+              .then((path) => setExported(path ?? undefined))
+              .catch(fail)
+          }
+        />
+      </div>
+
+      <Modal open={open === "conflicts"} onClose={() => setOpen(null)} size="lg" title={t("activity.conflicts")}>
+        <div className="mb-xs flex items-center justify-between gap-sm">
+          <p className="text-[12px] text-text-faint">{t("activity.keepHint")}</p>
           <Button variant="outline" onClick={() => void loadConflicts()}>
             {t("activity.refresh")}
           </Button>
-        }
-      >
-        {conflicts.length === 0 ? (
+        </div>
+        {conflictCount === 0 ? (
           <Empty>{t("activity.noConflicts")}</Empty>
         ) : (
-          <>
-            <p className="mb-xs text-[12px] text-text-faint">{t("activity.keepHint")}</p>
+          <div className={SCROLL}>
             <div className="space-y-xs">
               {conflicts.flatMap((folder) =>
                 folder.conflicts.map((group) => (
@@ -135,7 +260,7 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
                       </Button>
                     </div>
                     {group.versions.map((v) => (
-                      <div key={v.path} className="mt-xs flex items-center justify-between gap-sm">
+                      <div key={`${v.kind}:${v.path}`} className="mt-xs flex items-center justify-between gap-sm">
                         <p className="text-[12px] text-text-muted">
                           {t(`activity.kind.${v.kind}`)} · {formatBytes(v.size)} · {when(v.modified * 1000)}
                         </p>
@@ -152,15 +277,15 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
                 )),
               )}
             </div>
-          </>
+          </div>
         )}
-      </Section>
+      </Modal>
 
-      <Section title={t("activity.offline")}>
+      <Modal open={open === "offline"} onClose={() => setOpen(null)} title={t("activity.offline")}>
         {offline.length === 0 ? (
           <Empty>{t("activity.noOffline")}</Empty>
         ) : (
-          <div className="space-y-xs">
+          <div className={`${SCROLL} space-y-xs`}>
             {offline.map((f) => (
               <div key={f.id} className="flex items-center gap-sm rounded-sm bg-field px-md py-sm">
                 <div className="min-w-0 flex-1">
@@ -185,13 +310,13 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
             ))}
           </div>
         )}
-      </Section>
+      </Modal>
 
-      <Section title={t("activity.history")}>
+      <Modal open={open === "history"} onClose={() => setOpen(null)} size="lg" title={t("activity.history")}>
         {history.length === 0 ? (
           <Empty>{t("activity.noHistory")}</Empty>
         ) : (
-          <ul className="max-h-[280px] divide-y divide-hairline-soft overflow-y-auto rounded-sm bg-field px-md">
+          <ul className={`${SCROLL} divide-y divide-hairline-soft rounded-sm bg-field px-md`}>
             {history.map((e, i) => (
               <li key={`${e.time}-${i}`} className="py-xs">
                 <p className="text-[14px] text-ink">
@@ -206,31 +331,12 @@ export function ActivityPage({ folders, status, onFoldersChange }: ActivityPageP
                       })
                     : e.message}
                 </p>
+                {e.ok && e.message && <p className="break-all text-[12px] text-text-muted">{e.message}</p>}
               </li>
             ))}
           </ul>
         )}
-      </Section>
-
-      <Section
-        title={t("activity.diagnostics")}
-        action={
-          <Button
-            variant="outline"
-            onClick={() =>
-              api
-                .exportDiagnostics()
-                .then((path) => setExported(path ?? undefined))
-                .catch(fail)
-            }
-          >
-            {t("activity.diagnostics")}
-          </Button>
-        }
-      >
-        <p className="text-[14px] text-text-muted">{t("activity.diagnostics.desc")}</p>
-        {exported && <p className="mt-xs break-all text-[14px] text-success">{t("activity.exported", { path: exported })}</p>}
-      </Section>
+      </Modal>
     </div>
   );
 }

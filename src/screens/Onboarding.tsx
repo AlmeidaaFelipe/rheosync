@@ -48,11 +48,10 @@ export function Onboarding({ onFinish }: OnboardingProps) {
   const skip = () => setStep(STEP_TITLES.length - 1);
 
   return (
-    <div className="flex flex-1 items-center justify-center px-lg">
+    <div className="flex flex-1 flex-col px-lg pb-xl">
+      <div className="flex flex-1 items-center justify-center">
       <div className="w-full max-w-[420px]">
-        <StepIndicator total={STEP_TITLES.length} current={step} />
-
-        <h1 className="mt-lg text-[32px] font-medium leading-[1.13] text-ink">
+        <h1 className="text-[32px] font-medium leading-[1.13] text-ink">
           {t(STEP_TITLES[step])}.
         </h1>
 
@@ -82,21 +81,40 @@ export function Onboarding({ onFinish }: OnboardingProps) {
           </div>
         </div>
       </div>
+      </div>
+
+      <StepIndicator total={STEP_TITLES.length} current={step} />
     </div>
   );
 }
 
 function StepIndicator({ total, current }: { total: number; current: number }) {
+  const t = useT();
   return (
-    <div className="flex items-center gap-xs">
+    <div
+      className="flex items-center justify-center gap-xxs"
+      role="progressbar"
+      aria-label={t("onboarding.progress")}
+      aria-valuemin={1}
+      aria-valuemax={total}
+      aria-valuenow={current + 1}
+      aria-valuetext={t("onboarding.progress.step", { current: current + 1, total })}
+    >
       {Array.from({ length: total }).map((_, i) => (
         <span
           key={i}
           className={cn(
-            "h-1.5 flex-1 rounded-full",
-            i <= current ? "bg-accent" : "bg-canvas-soft",
+            "h-1 overflow-hidden rounded-full bg-canvas-soft transition-[width] duration-500 ease-out motion-reduce:transition-none",
+            i === current ? "w-8" : "w-4",
           )}
-        />
+        >
+          <span
+            className={cn(
+              "block h-full origin-left rounded-full bg-accent transition-transform duration-500 ease-out motion-reduce:transition-none",
+              i <= current ? "scale-x-100" : "scale-x-0",
+            )}
+          />
+        </span>
       ))}
     </div>
   );
@@ -123,6 +141,7 @@ function FoldersStep({
             <button
               key={id}
               type="button"
+              aria-pressed={active}
               onClick={() => onToggle(id)}
               className={cn(
                 "flex w-full items-center gap-sm rounded-sm px-md py-sm text-left transition-colors",
@@ -162,7 +181,15 @@ function FilterStep({
       </p>
 
       <div className="mt-md">
-        <TagInput value={value} onChange={onChange} placeholder={t("onboarding.filter.placeholder")} />
+        <TagInput
+          stacked
+          value={value}
+          onChange={onChange}
+          placeholder={t("onboarding.filter.placeholder")}
+          label={t("onboarding.filter.label")}
+          describedBy="onboarding-filter-hint"
+        />
+        <p id="onboarding-filter-hint" className="mt-xs text-[12px] leading-[1.33] text-text-muted">{t("onboarding.filter.hint")}</p>
       </div>
     </div>
   );

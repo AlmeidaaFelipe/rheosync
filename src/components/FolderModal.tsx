@@ -127,18 +127,19 @@ export function FolderModal({ open, onClose, accounts, folder, onSave }: FolderM
   const label = "mb-xxs text-[14px] text-text-muted";
 
   return (
-    <Modal open={open} onClose={onClose} title={folder ? t("folderModal.edit") : t("folderModal.add")}>
-      <div className="space-y-md">
-        <div>
-          <p className={label}>{t("folderModal.localFolder")}</p>
-          <div className="flex items-center gap-sm">
-            <p className="min-w-0 flex-1 truncate rounded-sm bg-field px-md py-sm text-[14px] text-ink">
-              {path || t("folderModal.noneChosen")}
-            </p>
-            <Button variant="outline" onClick={choose} disabled={encryptedFixed || folder?.offline}>
-              {t("folderModal.choose")}
-            </Button>
-          </div>
+    <Modal open={open} onClose={onClose} size="lg" title={folder ? t("folderModal.edit") : t("folderModal.add")}>
+      <div className="grid gap-x-lg gap-y-md sm:grid-cols-2">
+        <div className="space-y-md">
+          <div>
+            <p className={label}>{t("folderModal.localFolder")}</p>
+            <div className="flex items-center gap-sm">
+              <p className="min-w-0 flex-1 truncate rounded-sm bg-field px-md py-sm text-[14px] text-ink">
+                {path || t("folderModal.noneChosen")}
+              </p>
+              <Button variant="outline" onClick={choose} disabled={encryptedFixed || folder?.offline}>
+                {t("folderModal.choose")}
+              </Button>
+            </div>
         </div>
 
         <div>
@@ -180,45 +181,48 @@ export function FolderModal({ open, onClose, accounts, folder, onSave }: FolderM
           <TagInput value={extensions} onChange={setExtensions} placeholder="log, tmp…" />
         </div>
 
-        {!encrypt && !folder?.only_files?.length && (
-          <div>
-            <p className={label}>{t("folderModal.subfolders")}</p>
-            {subfolders === undefined ? (
-              <Button
-                variant="outline"
-                disabled={!ready || busy}
-                onClick={() =>
-                  attempt(async () => setSubfolders(await api.remoteDirs(accountId!, remoteSubpath(draft()))))
-                }
-              >
-                {t("folderModal.loadSubfolders")}
-              </Button>
-            ) : subfolders.length === 0 ? (
-              <p className="text-[12px] text-text-faint">{t("folderModal.noSubfolders")}</p>
-            ) : (
-              <div className="max-h-[140px] space-y-xxs overflow-y-auto rounded-sm bg-field px-md py-xs">
-                {subfolders.map((name) => (
-                  <label key={name} className="flex items-center gap-xs text-[14px] text-ink">
-                    <input
-                      type="checkbox"
-                      className="accent-accent"
-                      checked={!excluded.includes(name)}
-                      onChange={(e) => {
-                        setPreview(undefined);
-                        setExcluded(e.target.checked ? excluded.filter((x) => x !== name) : [...excluded, name]);
-                      }}
-                    />
-                    {name}
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        </div>
 
-        <div className="flex items-center justify-between">
-          <span className="text-[14px] text-text-muted">{t("common.readOnly")}</span>
-          <Switch checked={readOnly} onCheckedChange={setReadOnly} label={t("common.readOnly")} />
+        <div className="space-y-md">
+          {!encrypt && !folder?.only_files?.length && (
+            <div>
+              <p className={label}>{t("folderModal.subfolders")}</p>
+              {subfolders === undefined ? (
+                <Button
+                  variant="outline"
+                  disabled={!ready || busy}
+                  onClick={() =>
+                    attempt(async () => setSubfolders(await api.remoteDirs(accountId!, remoteSubpath(draft()))))
+                  }
+                >
+                  {t("folderModal.loadSubfolders")}
+                </Button>
+              ) : subfolders.length === 0 ? (
+                <p className="text-[12px] text-text-faint">{t("folderModal.noSubfolders")}</p>
+              ) : (
+                <div className="max-h-[140px] space-y-xxs overflow-y-auto rounded-sm bg-field px-md py-xs">
+                  {subfolders.map((name) => (
+                    <label key={name} className="flex items-center gap-xs text-[14px] text-ink">
+                      <input
+                        type="checkbox"
+                        className="accent-accent"
+                        checked={!excluded.includes(name)}
+                        onChange={(e) => {
+                          setPreview(undefined);
+                          setExcluded(e.target.checked ? excluded.filter((x) => x !== name) : [...excluded, name]);
+                        }}
+                      />
+                      {name}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between">
+            <span className="text-[14px] text-text-muted">{t("common.readOnly")}</span>
+            <Switch checked={readOnly} onCheckedChange={setReadOnly} label={t("common.readOnly")} />
         </div>
 
         {!readOnly && (
@@ -286,13 +290,15 @@ export function FolderModal({ open, onClose, accounts, folder, onSave }: FolderM
           </div>
         )}
 
+        </div>
+
         {error && (
-          <p role="alert" className="text-[14px] text-danger">
+          <p role="alert" className="text-[14px] text-danger sm:col-span-2">
             {error}
           </p>
         )}
 
-        <Button className="w-full" disabled={!ready || busy || (encrypt && !encryptedFixed && password.length < 8)} onClick={save}>
+        <Button className="w-full sm:col-span-2" disabled={!ready || busy || (encrypt && !encryptedFixed && password.length < 8)} onClick={save}>
           {busy ? t("common.loading") : t("common.save")}
         </Button>
       </div>

@@ -2,18 +2,21 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { desktopDir, documentDir, pictureDir } from "@tauri-apps/api/path";
+import { AccessibilityFilters } from "./components/AccessibilityFilters";
+import { DEFAULT_A11Y, applyA11y, useEffectiveA11y } from "./lib/a11y";
 import { TitleBar } from "./components/TitleBar";
 import { Login } from "./screens/Login";
 import { Onboarding } from "./screens/Onboarding";
 import { SettingsScreen } from "./screens/settings/SettingsScreen";
-import { I18nProvider } from "./i18n";
+import { I18nProvider, type Lang } from "./i18n";
 import { ItemModal } from "./components/ItemModal";
 import { ErrorBanner } from "./components/ErrorBanner";
-import { api, errorMessage, type AppState, type DriveTarget, type Folder, type SyncStatus } from "./lib/api";
+import { CloseNotice } from "./components/CloseNotice";
+import { api, errorMessage, type A11y, type AppState, type DriveTarget, type Folder, type SyncStatus } from "./lib/api";
 
 type Screen = "loading" | "login" | "onboarding" | "app";
 
-const STATUS_POLL_MS = 3000;
+const STATUS_POLL_MS = 1000;
 
 function screenFor(state: AppState): Screen {
   if (state.accounts.length === 0) return "login";
@@ -33,6 +36,9 @@ function App() {
   const [loginBusy, setLoginBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [target, setTarget] = useState<DriveTarget | null>(null);
+  // Idioma escolhido na barra enquanto o estado do backend não carregou.
+  const [localLang, setLocalLang] = useState<Lang>();
+  const [localA11y, setLocalA11y] = useState<A11y>(DEFAULT_A11Y);
 
   const reload = useCallback(async () => {
     const next = await api.getState();
@@ -49,6 +55,9 @@ function App() {
       setScreen("login");
     });
   }, [reload]);
+
+  const a11y = useEffectiveA11y(state?.settings.a11y ?? localA11y);
+  useEffect(() => applyA11y(a11y), [a11y]);
 
   const theme = state?.settings.theme ?? "dark";
   useEffect(() => {
@@ -139,15 +148,26 @@ function App() {
   };
 
   return (
-    <I18nProvider pref={state?.settings.language}>
+    <I18nProvider pref={state?.settings.language ?? localLang}>
     <div className="flex h-screen flex-col bg-canvas">
-      <TitleBar />
+      <AccessibilityFilters />
+      <TitleBar
+        a11y={a11y}
+        onA11yChange={(value) =>
+          state ? commit({ ...state, settings: { ...state.settings, a11y: value } }) : setLocalA11y(value)
+        }
+        language={state?.settings.language ?? localLang}
+        onLanguageChange={(language) =>
+          state ? commit({ ...state, settings: { ...state.settings, language } }) : setLocalLang(language)
+        }
+      />
       {screen === "login" && <Login onContinue={handleLogin} busy={loginBusy} error={error} />}
       {screen === "onboarding" && <Onboarding onFinish={handleOnboardingFinish} />}
       {screen === "app" && state && (
         <SettingsScreen state={state} status={status} onChange={commit} onReload={() => void reload()} />
       )}
       {screen === "app" && error && <ErrorBanner message={error} onClose={() => setError(undefined)} />}
+      <CloseNotice />
       <ItemModal target={target} onClose={() => setTarget(null)} onChanged={() => void reload()} />
     </div>
     </I18nProvider>

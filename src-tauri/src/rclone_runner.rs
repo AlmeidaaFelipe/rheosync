@@ -5,13 +5,13 @@
 
 use rheosync_core::{
     rclone::remote_name,
-    runlog::{parse_line, Event},
+    runlog::{parse_line, Event, Stats},
     state::{Account, Folder},
 };
 use std::{
     io::{BufRead, BufReader, Read},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -68,10 +68,62 @@ pub fn command(args: &[String], env: &[(String, String)]) -> Result<Command, Str
     Ok(cmd)
 }
 
+/// Job do Windows que encerra o rclone se o app morrer de qualquer jeito: um
+/// rclone órfão deixa a unidade montada e trava o `rclone.exe` na atualização.
+/// `SILENT_BREAKAWAY` deixa de fora o que o rclone abrir (o navegador do login).
+#[cfg(windows)]
+fn kill_on_close_job() -> windows::core::Result<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::System::JobObjects::{
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+    };
+    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    info.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+    unsafe {
+        let job = CreateJobObjectW(None, windows::core::PCWSTR::null())?;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )?;
+        Ok(job)
+    }
+}
+
+#[cfg(windows)]
+fn app_job() -> Option<windows::Win32::Foundation::HANDLE> {
+    // O handle nunca é fechado: o Windows fecha quando o processo termina.
+    static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    JOB.get_or_init(|| kill_on_close_job().ok().map(|h| h.0 as usize))
+        .map(|h| windows::Win32::Foundation::HANDLE(h as *mut _))
+}
+
+/// Todo rclone nasce por aqui, para não sobreviver ao app.
+pub fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
+    let child = cmd.spawn()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{Foundation::HANDLE, System::JobObjects::AssignProcessToJobObject};
+        if let Some(job) = app_job() {
+            // Falha aqui não impede o uso; só perde a garantia acima.
+            if let Err(e) = unsafe { AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())) } {
+                eprintln!("job object: {e}");
+            }
+        }
+    }
+    Ok(child)
+}
+
 /// Executa e devolve stdout; em falha devolve stderr.
 pub fn run(args: &[String], env: &[(String, String)]) -> Result<String, String> {
-    let out = command(args, env)?
-        .output()
+    let mut cmd = command(args, env)?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let out = spawn(&mut cmd)
+        .and_then(Child::wait_with_output)
         .map_err(|e| format!("falha ao executar rclone: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -83,13 +135,26 @@ pub fn run(args: &[String], env: &[(String, String)]) -> Result<String, String> 
 }
 
 /// Como `run`, mas com log JSON lido linha a linha enquanto o rclone trabalha.
-pub fn stream(args: &[String], env: &[(String, String)], mut on_event: impl FnMut(&Event)) -> Result<(), String> {
+pub fn stream(args: &[String], env: &[(String, String)], on_event: impl FnMut(&Event)) -> Result<(), String> {
+    stream_until(args, env, &|| false, None, on_event)
+}
+
+/// Como `stream`, mas encerra o rclone quando `stop` virar true (pausa).
+pub fn stream_until(
+    args: &[String],
+    env: &[(String, String)],
+    stop: &dyn Fn() -> bool,
+    mut log: Option<&mut RunLog>,
+    mut on_event: impl FnMut(&Event),
+) -> Result<(), String> {
     let mut full = args.to_vec();
     full.extend(["--use-json-log", "-v", "--stats", "1s"].map(String::from));
-    let mut child = command(&full, env)?
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut cmd = command(&full, env)?;
+    let secrets = secret_values(&cmd);
+    if let Some(log) = log.as_deref_mut() {
+        log.write(&format!("rclone {}", args.join(" ")), &secrets);
+    }
+    let mut child = spawn(cmd.stdout(Stdio::null()).stderr(Stdio::piped()))
         .map_err(|e| format!("falha ao executar rclone: {e}"))?;
     let mut reader = BufReader::new(child.stderr.take().ok_or("stderr")?);
     let mut errors: Vec<String> = Vec::new();
@@ -101,8 +166,24 @@ pub fn stream(args: &[String], env: &[(String, String)], mut on_event: impl FnMu
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
+        // `--stats 1s` garante uma linha por segundo, então a pausa pega logo.
+        if stop() {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(log) = log.as_deref_mut() {
+                log.write("interrompido pela pausa", &secrets);
+            }
+            return Err(CANCELED_ERROR.to_string());
+        }
         let line = String::from_utf8_lossy(&buf);
-        match parse_line(&line) {
+        let event = parse_line(&line);
+        if let Some(log) = log.as_deref_mut() {
+            match &event {
+                Some(Event::Stats(s)) => log.stats(s, &secrets),
+                _ => log.write(line.trim_end(), &secrets),
+            }
+        }
+        match event {
             Some(event) => {
                 if let Event::Error(e) = &event {
                     errors.push(e.clone());
@@ -116,6 +197,9 @@ pub fn stream(args: &[String], env: &[(String, String)], mut on_event: impl FnMu
         }
     }
     let status = child.wait().map_err(|e| e.to_string())?;
+    if let Some(log) = log {
+        log.write(&format!("fim: {status}"), &secrets);
+    }
     if status.success() {
         return Ok(());
     }
@@ -123,10 +207,84 @@ pub fn stream(args: &[String], env: &[(String, String)], mut on_event: impl FnMu
     Err(if all.is_empty() { format!("rclone: {status}") } else { all.join("\n") })
 }
 
+/// Valores que nunca podem ir para o log: tokens, segredos, senhas e proxy.
+fn secret_values(cmd: &Command) -> Vec<String> {
+    let mut out = Vec::new();
+    for (key, value) in cmd.get_envs() {
+        let key = key.to_string_lossy().to_uppercase();
+        let Some(value) = value.map(|v| v.to_string_lossy().into_owned()) else { continue };
+        if !["TOKEN", "SECRET", "PASS", "PROXY"].iter().any(|k| key.contains(k)) {
+            continue;
+        }
+        // O token é um JSON: um erro pode citar só um dos campos.
+        if let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&value) {
+            out.extend(fields.values().filter_map(|v| v.as_str()).map(String::from));
+        }
+        out.push(value);
+    }
+    out
+}
+
+const LOG_MAX: u64 = 10 * 1024 * 1024;
+const STATS_EVERY: Duration = Duration::from_secs(60);
+
+/// Log do rclone em arquivo, para diagnosticar rodadas paradas. Guarda o
+/// arquivo atual e o anterior (`.old`); falha de escrita não afeta a sync.
+pub struct RunLog {
+    path: PathBuf,
+    file: Option<std::fs::File>,
+    size: u64,
+    last_stats: Option<Instant>,
+}
+
+impl RunLog {
+    pub fn open(path: PathBuf) -> Self {
+        let mut log = RunLog { path, file: None, size: 0, last_stats: None };
+        log.rotate();
+        log
+    }
+
+    fn rotate(&mut self) {
+        self.file = None;
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::rename(&self.path, self.path.with_extension("old"));
+        self.file = std::fs::File::create(&self.path).ok();
+        self.size = 0;
+    }
+
+    fn write(&mut self, line: &str, secrets: &[String]) {
+        use std::io::Write;
+        if self.size > LOG_MAX {
+            self.rotate();
+        }
+        let time = chrono::Local::now().format("%F %T");
+        let text = format!("{time} {}\n", crate::diagnostics::redact(line, secrets, ""));
+        if let Some(file) = &mut self.file {
+            let _ = file.write_all(text.as_bytes());
+            self.size += text.len() as u64;
+        }
+    }
+
+    /// O rclone manda um resumo por segundo; no arquivo basta um por minuto.
+    fn stats(&mut self, s: &Stats, secrets: &[String]) {
+        if self.last_stats.is_some_and(|t| t.elapsed() < STATS_EVERY) {
+            return;
+        }
+        self.last_stats = Some(Instant::now());
+        let line = format!(
+            "stats listed={} checks={} transfers={} bytes={}/{} errors={}",
+            s.listed, s.checks, s.transfers, s.bytes, s.total_bytes, s.errors
+        );
+        self.write(&line, secrets);
+    }
+}
+
 /// Marcador do erro devolvido por `run_with_timeout` quando o prazo estoura.
 pub const TIMEOUT_ERROR: &str = "tempo esgotado";
 
-/// Marcador do erro devolvido por `run_with_timeout` quando `cancel` é acionado.
+/// Marcador do erro de rclone encerrado a pedido (`cancel` ou `stop`).
 pub const CANCELED_ERROR: &str = "cancelado";
 
 /// Como `run`, mas encerra o processo se passar de `timeout` ou se `cancel` virar true.
@@ -136,10 +294,7 @@ pub fn run_with_timeout(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
-    let mut child = command(args, env)?
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut child = spawn(command(args, env)?.stdout(Stdio::piped()).stderr(Stdio::piped()))
         .map_err(|e| format!("falha ao executar rclone: {e}"))?;
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         thread::spawn(move || {
@@ -237,4 +392,35 @@ pub fn folder_env(account: &Account, folder: &Folder) -> Result<(Vec<(String, St
     let (more, remote) = crate::vault::crypt_env(&folder.id, &base, &crate::vault::password(&folder.id)?)?;
     env.extend(more);
     Ok((env, remote))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_log_hides_secrets_and_keeps_the_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logs").join("f.log");
+        let mut cmd = Command::new("rclone");
+        cmd.env("RCLONE_CONFIG_X_TOKEN", r#"{"access_token":"abc-secret-123"}"#).env("RCLONE_X", "visible");
+        let secrets = secret_values(&cmd);
+        RunLog::open(path.clone()).write("error abc-secret-123 visible", &secrets);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("visible") && !text.contains("abc-secret-123"), "{text}");
+        RunLog::open(path.clone());
+        assert!(std::fs::read_to_string(path.with_extension("old")).unwrap().contains("error"));
+    }
+
+    #[test]
+    fn spawned_processes_join_the_kill_on_close_job() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{Foundation::HANDLE, System::JobObjects::IsProcessInJob};
+        let mut child = spawn(Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null())).unwrap();
+        let mut inside = Default::default();
+        unsafe { IsProcessInJob(HANDLE(child.as_raw_handle()), app_job(), &mut inside) }.unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(inside.as_bool());
+    }
 }
